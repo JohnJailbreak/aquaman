@@ -59,7 +59,7 @@ bool AQPress(AQShortcut *k, const AQSettings *s, bool upButton, bool down, doubl
         k->held &= (uint8_t)~key;
         return false;
     }
-    if (!s->shortcut || (k->held & key) || !isfinite(now)) return false;
+    if (s->shortcut == 0 || (k->held & key) || !isfinite(now)) return false;
     k->held |= key;
     if (key == (uint8_t)s->shortcut) {
         k->first = key;

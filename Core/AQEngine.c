@@ -143,7 +143,7 @@ void AQConfigure(AQEngine *e, AQSettings settings, double now, AQPlan *p) {
     startPlan(p);
     if (!AQValid(&settings)) return;
     if (e->settings.enabled != settings.enabled) clearHistory(e);
-    if (!settings.enabled && !e->recording) {
+    if (settings.enabled == 0 && !e->recording) {
         for (unsigned i = 0; i < AQ_PATHS; i++) {
             AQTrack *t = &e->tracks[i];
             if (t->state == AQPending) {
@@ -157,7 +157,7 @@ void AQConfigure(AQEngine *e, AQSettings settings, double now, AQPlan *p) {
         }
     }
     e->settings = settings;
-    if (settings.enabled && settings.single && AQVisibleCount(e) > 1) {
+    if (settings.enabled != 0 && settings.single != 0 && AQVisibleCount(e) > 1) {
         unsigned mask = 0;
         int winner = -1;
         for (unsigned i = 0; i < AQ_PATHS; ++i) {
@@ -185,7 +185,7 @@ void AQFailOpen(AQEngine *e, double now, AQPlan *p) {
 }
 
 static bool cleanStock(const AQEngine *e) {
-    if (e->settings.enabled || e->recording) return false;
+    if (e->settings.enabled != 0 || e->recording) return false;
     for (unsigned i = 0; i < AQ_PATHS; ++i)
         if (e->tracks[i].state && e->tracks[i].state != AQStock) return false;
     return true;
@@ -219,7 +219,7 @@ static void stock(AQEngine *e, const AQInput *f, AQPlan *p) {
 }
 
 static void openTrack(AQEngine *e, AQTrack *t, const AQPoint *point, double now) {
-    bool filter = e->settings.enabled || e->recording;
+    bool filter = e->settings.enabled != 0 || e->recording;
     *t = (AQTrack){ .state = filter ? AQPending : AQStock, .tracked = filter,
                     .label = e->recording, .aspect = e->gravity.aspect };
     if (t->aspect < 1 || t->aspect > 4 || !isfinite(t->aspect)) t->aspect = 1;
@@ -233,7 +233,7 @@ static void openTrack(AQEngine *e, AQTrack *t, const AQPoint *point, double now)
 // elect the winner, and an existing visible stream is never preempted on score.
 static unsigned elect(AQEngine *e, unsigned candidates, AQPlan *plan) {
     if (!candidates || e->recording) return 0;
-    if (e->settings.single) {
+    if (e->settings.single != 0) {
         int best = -1;
         if (!AQVisibleCount(e)) {
             for (unsigned i = 0; i < AQ_PATHS; i++) {

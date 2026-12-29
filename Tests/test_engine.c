@@ -47,7 +47,7 @@ static void verdict(AQVerdict v, unsigned rule) {
 
 static void settings(void) {
     AQSettings s = AQDefaults();
-    assert(AQValid(&s) && !s.enabled && s.single && s.holdMs == 80);
+    assert(AQValid(&s) && s.enabled == 0 && s.single != 0 && s.holdMs == 80);
     for (size_t i = 0; i < AQSettingsCount; ++i) {
         const AQSetting *item = &AQSettingsTable[i];
         assert(AQGet(&s, item) == item->initial);
@@ -330,7 +330,7 @@ static void audit(AQPoint *raw, unsigned count) {
     }
     assert(AQVisibleCount(&e) == (unsigned)__builtin_popcount(live));
     if (e.recording) assert(!live);
-    if (e.settings.single && e.settings.enabled) assert(__builtin_popcount(live) <= 1);
+    if (e.settings.single != 0 && e.settings.enabled != 0) assert(__builtin_popcount(live) <= 1);
 }
 
 static void randomStream(void) {
@@ -342,8 +342,8 @@ static void randomStream(void) {
         now += next(30) + 1;
         if (next(160) == 0) {
             AQSettings cfg = e.settings;
-            if (next(2)) cfg.enabled = !cfg.enabled;
-            else cfg.single = !cfg.single;
+            if (next(2)) cfg.enabled = cfg.enabled == 0;
+            else cfg.single = cfg.single == 0;
             AQConfigure(&e, cfg, now, &plan); audit(NULL, 0);
         }
         if (next(900) == 0) {

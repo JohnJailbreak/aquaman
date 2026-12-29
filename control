@@ -1,0 +1,10 @@
+Package: com.johnjailbreak.aquaman
+Name: Aquaman
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Shower Mode filters likely water contacts on the iPhone screen. Includes calibration and a hardware shortcut.
+Maintainer: JohnJailbreak
+Author: JohnJailbreak
+Section: Tweaks
+Depends: mobilesubstrate, preferenceloader, firmware (>= 16.0)
+Homepage: https://github.com/JohnJailbreak/aquaman
