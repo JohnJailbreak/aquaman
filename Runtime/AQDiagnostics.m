@@ -20,6 +20,7 @@ static os_unfair_lock queueLock = OS_UNFAIR_LOCK_INIT;
 static dispatch_queue_t worker;
 static dispatch_source_t drainSource, faultSource;
 static atomic_uint reported;
+static atomic_uint_fast64_t screenReports;
 static AQCapture capture;
 static AQLabel capturing;
 static NSMutableDictionary *status;
@@ -29,12 +30,18 @@ dispatch_queue_t AQWorker(void) { return worker; }
 
 static void publish(void) {
     status[@"updated"] = @(NSDate.date.timeIntervalSince1970);
+    status[@"screenReports"] = @(atomic_load_explicit(&screenReports, memory_order_relaxed));
     if (!AQWrite(AQRuntimeDomain, status))
         os_log_error(OS_LOG_DEFAULT, "Aquaman could not persist backboardd status");
     notify_post(AQ_STATUS);
 }
 
 void AQReportPing(void) { publish(); }
+
+// A liveness check only. Publish a count on a status request, never a position.
+void AQReportScreen(void) {
+    atomic_fetch_add_explicit(&screenReports, 1, memory_order_relaxed);
+}
 
 static void logLine(NSString *text) {
     NSString *line = [NSString stringWithFormat:@"%.3f %@\n", NSDate.date.timeIntervalSince1970, text];
@@ -179,6 +186,13 @@ void AQDiagnosticsStart(NSString *report, BOOL ready, BOOL active) {
             "Invalid HID timestamp. Passing through."
         };
         unsigned long bits = dispatch_source_get_data(faultSource);
+        if (bits & (1ul << AQException)) {
+            status[@"ready"] = @NO;
+            status[@"active"] = @NO;
+            status[@"recording"] = @0;
+            status[@"until"] = @0;
+            capturing = AQNormal;
+        }
         for (unsigned i = 0; i < AQFaultCount; i++) if (bits & (1ul << i)) {
             status[@"error"] = @(messages[i]);
             os_log_error(OS_LOG_DEFAULT, "Aquaman %{public}s", messages[i]);

@@ -66,8 +66,12 @@ static void finish(AQEngine *e, AQTrack *t, double ms, unsigned cause, AQPlan *p
     else if (t->cancelled) f.verdict = AQCancelled;
     else if (t->state == AQVisible) f.verdict = AQAccepted;
     else f.verdict = AQRejected;
-    if (!cause && lifted && (f.rules & (AQPulse | AQSmall | AQLarge | AQThin | AQTap)) &&
-        f.excursion < e->settings.swipeWidth) AQRemember(e, t, AQBlink, ms);
+    if (!cause && lifted && f.excursion < e->settings.swipeWidth) {
+        if (f.verdict == AQRejected && (f.rules & (AQPulse | AQSmall | AQLarge | AQThin | AQTap)))
+            AQRemember(e, t, AQBlink, ms);
+        else if (f.verdict == AQAccepted && (f.rules & AQTap))
+            AQRemember(e, t, (f.rules & AQRepeat) ? AQBlink : AQRepeat, ms);
+    }
     if (p->summaries < AQ_PATHS * 2) p->summary[p->summaries++] = f;
 }
 
@@ -312,6 +316,18 @@ bool AQProcess(AQEngine *e, const AQInput *f, AQPlan *plan) {
         slots[k] = slot;
         if (slot < 0) continue;
         AQTrack *t = &e->tracks[slot];
+        AQPoint restored = *q;
+        if (terminal(q) && q->missingPosition) {
+            restored.x = t->last.x;
+            restored.y = t->last.y;
+        }
+        if (t->state == AQVisible || (t->state == AQStock && terminal(q)))
+            restored.identity = t->shown.identity;
+        else if (t->samples && (terminal(q) || !q->identity))
+            restored.identity = t->last.identity;
+        if (t->state == AQPending && t->samples && !t->first.identity)
+            t->first.identity = restored.identity;
+        q = &restored;
         if (t->tracked && !t->logged) AQObserve(t, q, f->ms);
         else { t->last = *q; t->updated = f->ms; }
     }
@@ -337,7 +353,7 @@ bool AQProcess(AQEngine *e, const AQInput *f, AQPlan *plan) {
         if (slots[k] < 0) continue;
         unsigned i = (unsigned)slots[k];
         AQTrack *t = &e->tracks[i];
-        const AQPoint *q = &f->points[k];
+        const AQPoint *q = &t->last;
         if (visible(t)) {
             AQPhase phase = q->phase;
             if (revoke & (1u << i)) phase = AQCancel;

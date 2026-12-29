@@ -5,6 +5,25 @@
 #define M(name) kIOHIDDigitizerEvent##name
 #define P(name) kIOHIDEventPhase##name
 
+// Give a deferred tap two distinct, ordered timestamps. Use at most one
+// sampling interval and never cross a previous delivery, even after a timer.
+bool AQSequence(const AQPlan *plan, uint64_t stamp, uint64_t last, uint64_t spacing, AQTimes *out) {
+    unsigned n = (unsigned)(plan->cancel.count != 0) + (unsigned)(plan->begin.count != 0) +
+                 (unsigned)(plan->current.count != 0);
+    *out = (AQTimes){.last=last};
+    if (!n) return true;
+    if (last > UINT64_MAX - n || !stamp) return false;
+    uint64_t end = stamp >= last + n ? stamp : last + n;
+    uint64_t step = (end - last) / n;
+    if (spacing && step > spacing) step = spacing;
+    uint64_t tick = end - (n - 1) * step;
+    if (plan->cancel.count) { out->cancel = tick; if (--n) tick += step; }
+    if (plan->begin.count) { out->begin = tick; if (--n) tick += step; }
+    if (plan->current.count) out->current = tick;
+    out->last = end;
+    return true;
+}
+
 bool AQVolume(const AQHID *api, AQEvent event, bool *up, bool *pressed) {
     if (!event || api->type(event) != kIOHIDEventTypeKeyboard) return false;
     intptr_t page = api->get(event, kIOHIDEventFieldKeyboardUsagePage);
@@ -63,6 +82,8 @@ AQReadResult AQDecode(const AQHID *api, AQEvent hand, double ms, AQRaw *raw) {
             .minor = api->getFloat(ev, D(MinorRadius)), .quality = api->getFloat(ev, D(Quality)),
             .density = api->getFloat(ev, D(Density)), .irregularity = api->getFloat(ev, D(Irregularity))
         };
+        point->missingPosition = (edge == AQUp || edge == AQCancel) &&
+            (!(mask & M(Position)) || (point->x == 0 && point->y == 0 && point->major == 0 && point->minor == 0));
         // With a partially reported hand the union of child states is authoritative.
         if (edge != AQCancel && edge != AQUp) f->anyTouch = true;
     }
@@ -104,10 +125,7 @@ static uint32_t setContact(const AQHID *api, AQEvent ev, const AQPoint *p, bool 
     bool active = down(p->phase);
     if (synthetic) {
         api->set(ev, D(Index), p->index);
-        api->set(ev, D(Identity), p->identity);
         api->set(ev, D(IsDisplayIntegrated), 1);
-        api->setFloat(ev, D(X), p->x);
-        api->setFloat(ev, D(Y), p->y);
         api->setFloat(ev, D(Z), p->z);
         api->setFloat(ev, D(Twist), p->twist);
         api->setFloat(ev, D(MajorRadius), p->major);
@@ -115,6 +133,11 @@ static uint32_t setContact(const AQHID *api, AQEvent ev, const AQPoint *p, bool 
         api->setFloat(ev, D(Quality), p->quality);
         api->setFloat(ev, D(Density), p->density);
         api->setFloat(ev, D(Irregularity), p->irregularity);
+    }
+    api->set(ev, D(Identity), p->identity);
+    if (synthetic || p->missingPosition) {
+        api->setFloat(ev, D(X), p->x);
+        api->setFloat(ev, D(Y), p->y);
     }
     if (synthetic || !active) api->setFloat(ev, D(Pressure), active ? p->pressure : 0);
     api->set(ev, D(EventMask), mask);

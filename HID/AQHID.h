@@ -33,6 +33,8 @@ typedef struct {
     unsigned count;
 } AQShell;
 
+typedef struct { uint64_t cancel, begin, current, last; } AQTimes;
+bool AQSequence(const AQPlan *plan, uint64_t stamp, uint64_t last, uint64_t spacing, AQTimes *out);
 AQReadResult AQDecode(const AQHID *api, AQEvent event, double ms, AQRaw *raw);
 bool AQVolume(const AQHID *api, AQEvent event, bool *up, bool *pressed);
 bool AQRewrite(const AQHID *api, const AQRaw *raw, const AQOutput *out);

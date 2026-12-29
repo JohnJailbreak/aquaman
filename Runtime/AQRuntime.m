@@ -24,20 +24,22 @@ static const long long consumed = 1;
 static AQEngine engine;
 static AQShortcut keys;
 static double tickMS, armed = INFINITY, gravityUpdated;
-static uint64_t lastSent, currentID;
+static uint64_t lastSent, currentID, frameSpacing;
 static os_unfair_lock stateLock = OS_UNFAIR_LOCK_INIT;
 static dispatch_source_t timer, shortcutSignal;
 static id<AQSystem> host;
 static id source, destination;
 static AQOriginal nextIMP;
 static SEL entry;
-static atomic_bool disabled;
+static IMP preHook;
+static NSMutableString *startupReport;
+static atomic_bool disabled = true;
 
 typedef struct {
     AQShell extra[3];
     unsigned count;
     bool forward;
-    __unsafe_unretained id system, sender, dispatcher;
+    __strong id system, sender, dispatcher;
     SEL cmd;
     AQOriginal call;
 } Delivery;
@@ -74,23 +76,26 @@ static bool preflight(NSMutableString *report) {
     bool valid = inspect(system, entry, encoding, report);
     valid &= inspect(primary, entry, encoding, report);
     valid &= inspect(direct, entry, encoding, report);
-    valid &= inspect(direct, sel_registerName("_handleDirectTouchEvent:service:"), NULL, report);
+    valid &= inspect(direct, sel_registerName("_handleDirectTouchEvent:service:"),
+                     "v32@0:8^{__IOHIDEvent=}16@24", report);
     valid &= inspect(system, @selector(_asyncScheduleWithHIDEventQuue:), "v24@0:8@?16", report);
     valid &= inspect(service, @selector(isBuiltIn), "B16@0:8", report);
     valid &= inspect(service, @selector(primaryUsagePage), "I16@0:8", report);
     valid &= inspect(service, @selector(primaryUsage), "I16@0:8", report);
     valid &= inspect(service, @selector(senderID), "Q16@0:8", report);
     if (!supported || !valid) return false;
-    return AQResolveIO(report);
+    preHook = class_getMethodImplementation(system, entry);
+    return preHook && AQResolveIO(report);
 }
 
 bool AQStartup(void) {
-    NSMutableString *report = [NSMutableString string];
+    NSMutableString *report = startupReport = [NSMutableString string];
     bool ready = false;
     @try {
         mach_timebase_info_data_t timebase;
         if (mach_timebase_info(&timebase) == KERN_SUCCESS && timebase.denom && timebase.numer) {
             tickMS = (double)timebase.numer / timebase.denom / 1000000.0;
+            frameSpacing = (uint64_t)fmax(1, 8.0 / tickMS);
             ready = preflight(report);
         }
         AQInit(&engine, ready ? AQReadSettings() : AQDefaults());
@@ -98,19 +103,20 @@ bool AQStartup(void) {
         ready = false;
         [report appendFormat:@" startup-exception=%@",exception.name];
     }
-    [report appendString:ready ? @" routing=ready" : @" routing=stock"];
-    AQDiagnosticsStart(report, ready, engine.settings.enabled != 0);
     return ready;
 }
 
 // Commands and timer expirations use the same scheduler BackBoard uses for
 // buffer reevaluations. No calling a raw event dispatcher from a worker thread.
+static void emergencyStop(void);
 static void onHID(dispatch_block_t work) {
     os_unfair_lock_lock(&stateLock);
     id<AQSystem> h = host;
     os_unfair_lock_unlock(&stateLock);
-    if (h) [h _asyncScheduleWithHIDEventQuue:work];
-    else dispatch_async(dispatch_get_main_queue(), work);
+    @try {
+        if (h) [h _asyncScheduleWithHIDEventQuue:work];
+        else dispatch_async(dispatch_get_main_queue(), work);
+    } @catch (NSException *exception) { (void)exception; emergencyStop(); }
 }
 
 static void armTimer(void) {
@@ -150,25 +156,22 @@ static bool prepare(AQPlan *plan, Delivery *d, const AQRaw *raw, uint64_t ts) {
         lastSent = ts;
         return true;
     }
-    uint64_t tick = ts > 2 ? ts - 2 : ts;
-    if (tick <= lastSent) tick = lastSent + 1;
-    if (!addExtra(d, &plan->cancel, tick)) return false;
-    if (plan->cancel.count) ++tick;
-    if (!addExtra(d, &plan->begin, tick)) return false;
-    if (plan->begin.count) ++tick;
+    AQTimes times;
+    if (!AQSequence(plan, ts, lastSent, frameSpacing, &times)) return false;
+    if (!addExtra(d, &plan->cancel, times.cancel)) return false;
+    if (!addExtra(d, &plan->begin, times.begin)) return false;
     if (raw) {
         if (plan->current.count && !AQRewrite(&AQSystemHID, raw, &plan->current)) return false;
-        if (plan->current.count && ts < tick) {
-            AQSystemHID.setTime(raw->hand, tick);
+        if (plan->current.count && ts < times.current) {
+            AQSystemHID.setTime(raw->hand, times.current);
             for (unsigned i = 0; i < raw->input.count; i++) {
                 for (unsigned j = 0; j < plan->current.count; j++)
                     if (raw->input.points[i].index == plan->current.points[j].index)
-                        AQSystemHID.setTime(raw->child[i], tick);
+                        AQSystemHID.setTime(raw->child[i], times.current);
             }
-            ts = tick;
         }
-    } else if (!addExtra(d, &plan->current, tick)) return false;
-    if (d->count || d->forward) lastSent = ts > tick ? ts : tick;
+    } else if (!addExtra(d, &plan->current, times.current)) return false;
+    lastSent = times.last;
     return true;
 }
 
@@ -270,15 +273,30 @@ static void requestRecording(void) {
     onHID(^{ control(Record, (AQSettings){0}, choice, identifier); });
 }
 
-void AQListen(void) {
-    dispatch_queue_t work = AQWorker();
-    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, work);
+void AQListen(bool initialized) {
+    bool installed = initialized && preHook &&
+        preHook != class_getMethodImplementation(objc_lookUpClass("BKHIDSystem"),entry);
+    if (!startupReport) startupReport = [@"Aquaman startup failed" mutableCopy];
+    [startupReport appendString:installed ? @" hook=installed" : @" hook=inactive"];
+    dispatch_queue_t work = dispatch_queue_create(AQ_DOMAIN ".control", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t clock = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0);
+    if (installed) {
+        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, clock);
+        shortcutSignal = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, work);
+        if (!timer || !shortcutSignal) {
+            installed = false;
+            [startupReport appendString:@" control-sources=failed"];
+        }
+    }
+    [startupReport appendString:installed ? @" routing=ready" : @" routing=stock"];
+    AQDiagnosticsStart([startupReport copy], installed, engine.settings.enabled != 0);
+    startupReport = nil;
+    if (!installed) return;
     dispatch_source_set_timer(timer, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
     dispatch_source_set_event_handler(timer, ^{
         onHID(^{ control(Tick, (AQSettings){0}, AQNormal, nil); });
     });
     dispatch_resume(timer);
-    shortcutSignal = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, work);
     dispatch_source_set_event_handler(shortcutSignal, ^{ shortcut(); });
     dispatch_resume(shortcutSignal);
     int token;
@@ -294,6 +312,7 @@ void AQListen(void) {
         gravityUpdated = nowMS();
         os_unfair_lock_unlock(&stateLock);
     });
+    atomic_store_explicit(&disabled, false, memory_order_release);
 }
 
 static bool isScreen(id<AQSender> sender) {
@@ -329,10 +348,13 @@ static bool routeLocked(id system, AQEvent event, id<AQSender> sender, id dispat
     if (!stamp || read == AQMalformed || !AQProcess(&engine, &raw.input, &plan)) {
         AQReportFault(stamp ? AQBadReport : AQLateClock);
         AQFailOpen(&engine, nowMS(), &plan);
-    } else if (!prepare(&plan, d, &raw, stamp)) {
-        releaseExtra(d);
-        AQReportFault(AQNoReserve);
-        AQFailOpen(&engine, ms, &plan);
+    } else {
+        AQReportScreen();
+        if (!prepare(&plan, d, &raw, stamp)) {
+            releaseExtra(d);
+            AQReportFault(AQNoReserve);
+            AQFailOpen(&engine, ms, &plan);
+        }
     }
     if (plan.passthrough) d->forward = true;
     AQReportPlan(&plan, engine.settings.debug != 0);
@@ -341,7 +363,7 @@ static bool routeLocked(id system, AQEvent event, id<AQSender> sender, id dispat
 }
 
 long long AQRoute(id system, SEL selector, AQEvent *reference, id sender, id dispatcher, AQOriginal original) {
-    if (atomic_load_explicit(&disabled, memory_order_relaxed))
+    if (atomic_load_explicit(&disabled, memory_order_acquire))
         return original(system, selector, reference, sender, dispatcher);
     Delivery d = {0};
     bool routed = false;

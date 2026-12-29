@@ -340,9 +340,21 @@ static NSString *suggestions(AQSettings *next, unsigned *changed) {
 }
 
 - (void)check {
-    NSString *text = AQRead(AQRuntimeDomain)[@"selfCheck"];
-    [self message:self.acknowledged ? @"Startup check" : @"Last saved startup check"
-            detail:text.length ? text : @"No check received. Verify that your jailbreak injects tweaks into backboardd."];
+    notify_post(AQ_PING);
+    __weak AQRootListController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+        NSDictionary *state = AQRead(AQRuntimeDomain);
+        NSString *text = state[@"selfCheck"];
+        NSString *detail = @"No check received. Verify that your jailbreak injects tweaks into backboardd.";
+        if ([text isKindOfClass:NSString.class] && text.length) {
+            unsigned long long n = [state[@"screenReports"] unsignedLongLongValue];
+            detail = [NSString stringWithFormat:@"Screen reports since startup  %llu\n\n%@", n, text];
+            if (!n && [state[@"ready"] boolValue])
+                detail = [detail stringByAppendingString:@"\n\nNo built-in screen events yet. Touch the screen and check again before recording."];
+        }
+        BOOL live = weakSelf.acknowledged && fabs([state[@"updated"] doubleValue] - NSDate.date.timeIntervalSince1970) < 4;
+        [weakSelf message:live ? @"Startup check" : @"Last saved startup check" detail:detail];
+    });
 }
 
 - (void)copyResults {

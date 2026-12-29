@@ -123,6 +123,52 @@ static void mixed(void) {
     assert(get(t.hand.children[0], D(EventMask)) & M(Cancel));
 }
 
+static void sequence(void) {
+    AQPlan p = {0};
+    AQTimes t;
+    assert(AQSequence(&p, 10, 5, 8, &t) && t.last == 5);
+    p.begin.count = p.current.count = 1;
+    assert(AQSequence(&p, 100, 40, 8, &t) && t.begin == 92 && t.current == 100);
+    p.cancel.count = 1;
+    assert(AQSequence(&p, 100, 90, 8, &t) && t.cancel == 94 && t.begin == 97 && t.current == 100);
+    assert(AQSequence(&p, 100, 101, 8, &t) && t.cancel == 102 && t.begin == 103 && t.current == 104);
+    assert(!AQSequence(&p, 100, UINT64_MAX - 1, 8, &t));
+    assert(!AQSequence(&p, 0, 1, 1, &t));
+}
+
+static void emptyLift(void) {
+    AQSettings cfg = AQDefaults(); cfg.enabled = 1;
+    AQEngine engine;
+    AQInit(&engine, cfg);
+    TestHand t;
+    AQRaw raw;
+    AQPlan plan;
+    for (unsigned run = 0; run < 2; ++run) {
+        build(&t, 1);
+        double start = run * 1000;
+        assert(AQDecode(&api, &t.hand, start, &raw) == AQScreen);
+        assert(AQProcess(&engine, &raw.input, &plan));
+        AQEvent c = &t.child[0];
+        set(c, D(Touch), 0); set(c, D(Range), 0);
+        set(c, D(Identity), 0);
+        setF(c, D(X), 0); setF(c, D(Y), 0);
+        setF(c, D(MajorRadius), 0); setF(c, D(MinorRadius), 0);
+        if (run) set(c, D(EventMask), M(Touch) | M(Position));
+        assert(AQDecode(&api, &t.hand, start + (run ? 900 : 60), &raw) == AQScreen);
+        assert(raw.input.points[0].missingPosition);
+        assert(AQProcess(&engine, &raw.input, &plan));
+        assert(plan.summaries == 1 && plan.summary[0].path == 0);
+        if (run) {
+            assert(!plan.begin.count && !plan.current.count && (plan.summary[0].rules & AQStill));
+        } else {
+            assert(plan.begin.count && plan.current.count);
+            assert(AQRewrite(&api, &raw, &plan.current));
+            assert(get(c,D(Identity)) == 10 && plan.begin.points[0].identity == 10);
+            assert(getF(c,D(X)) == .4 && getF(c,D(Y)) == .8 && phase(c) == P(Ended));
+        }
+    }
+}
+
 static void partialCancel(void) {
     TestHand t;
     build(&t, 2);
@@ -175,7 +221,7 @@ static void cases(void) {
 }
 
 int main(void) {
-    mixed(); partialCancel(); cases();
+    mixed(); sequence(); emptyLift(); partialCancel(); cases();
     puts("HID round trips, masking, cancellation and malformed collections passed");
     return 0;
 }

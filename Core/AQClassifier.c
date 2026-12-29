@@ -25,7 +25,9 @@ void AQObserve(AQTrack *t, const AQPoint *p, double ms) {
         double length = hypot(p->x - t->last.x, (p->y - t->last.y) * t->aspect);
         double dt = ms - t->updated;
         t->path += length;
-        if (dt > 0 && t->intervals < UINT32_MAX) {
+        // A release with no new position contributes time but no speed interval.
+        bool release = p->phase == AQUp || p->phase == AQCancel;
+        if (dt > 0 && (!release || length > 0) && t->intervals < UINT32_MAX) {
             double speed = length * 1000.0 / dt;
             double delta = speed - t->meanSpeed;
             t->meanSpeed += delta / ++t->intervals;
@@ -143,6 +145,7 @@ AQDecision AQJudge(AQEngine *e, AQTrack *t, double now, bool lifted) {
     if (f.density >= 0) score += (rules & AQLowDensity) ? -18 : 3;
     if (f.irregularity >= 0) score += (rules & AQIrregular) ? -18 : 3;
     if (t->rules & AQBlink) score -= s->blinkPenalty;
+    else if ((t->rules & AQRepeat) && !jitter) score -= s->blinkPenalty * .5;
     if (t->rules & AQSite) score -= s->spotPenalty;
     if (rules & (AQSmall | AQLarge | AQThin | AQFlow | AQStill | AQPulse)) score = 0;
     f.score = fmax(0, fmin(100, score));
@@ -160,7 +163,8 @@ AQDecision AQJudge(AQEngine *e, AQTrack *t, double now, bool lifted) {
         return (lifted || t->state == AQVisible) ? AQReject : AQWait;
     }
     if (t->state == AQVisible) return AQAdmit;
-    if (downhill && (t->intervals < s->flowSamples || f.ms < s->flowMs) &&
+    if (downhill && (!lifted || f.excursion >= s->swipeWidth) &&
+        (t->intervals < s->flowSamples || f.ms < s->flowMs) &&
         (t->intervals < 2 || f.speedCV <= s->flowCV)) return lifted ? AQReject : AQWait;
     if (lifted) return AQAdmit;
     if (f.ms < s->holdMs || !jitter) return AQWait;
@@ -182,7 +186,7 @@ void AQRuleNames(uint32_t rules, char *dest, size_t capacity) {
     static const char *const names[] = {
         "small", "large", "thin", "pulse", "blink", "still", "spot", "flow", "spray",
         "single", "quality", "density", "irregular", "score", "interrupted", "timeout",
-        "tap", "motion", "size-unavailable", "downhill", "mode-change"
+        "tap", "motion", "size-unavailable", "downhill", "mode-change", "repeat"
     };
     if (!capacity) return;
     size_t used = 0;

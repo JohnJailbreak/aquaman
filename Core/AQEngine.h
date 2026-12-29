@@ -17,12 +17,14 @@ typedef enum {
     AQOtherFinger = 1u << 9, AQLowQuality = 1u << 10, AQLowDensity = 1u << 11,
     AQIrregular = 1u << 12, AQWeak = 1u << 13, AQInterrupted = 1u << 14,
     AQTimeout = 1u << 15, AQTap = 1u << 16, AQMotion = 1u << 17,
-    AQNoSize = 1u << 18, AQDownhill = 1u << 19, AQModeChange = 1u << 20
+    AQNoSize = 1u << 18, AQDownhill = 1u << 19, AQModeChange = 1u << 20,
+    AQRepeat = 1u << 21
 } AQRule;
 
 typedef struct {
     uint32_t index, identity, mask;
     AQPhase phase;
+    bool missingPosition;
     double x, y, z, pressure, twist, major, minor, quality, density, irregularity;
 } AQPoint;
 

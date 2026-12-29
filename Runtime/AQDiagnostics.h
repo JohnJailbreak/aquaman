@@ -12,4 +12,5 @@ void AQReportFault(AQFault fault);
 void AQReportPlan(const AQPlan *plan, bool debug);
 void AQReportStart(AQLabel label, NSString *identifier);
 void AQReportMode(bool enabled);
+void AQReportScreen(void);
 void AQReportPing(void);

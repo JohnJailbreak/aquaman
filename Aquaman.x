@@ -12,9 +12,18 @@
 
 %ctor {
     @autoreleasepool {
-        if (AQStartup()) {
-            %init(ScreenRouting);
-            AQListen();
+        @try {
+            bool initialized = false;
+            @try {
+                if (AQStartup()) {
+                    %init(ScreenRouting);
+                    initialized = true;
+                }
+            } @catch (NSException *exception) { (void)exception; }
+            AQListen(initialized);
+        } @catch (NSException *exception) {
+            (void)exception;
+            AQReportFault(AQException);
         }
     }
 }

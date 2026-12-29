@@ -97,6 +97,10 @@ static void stockAndTaps(void) {
     one(610, AQUp, .2, .6, 0); invisible(); verdict(AQRejected, AQBlink);
     one(1000, AQDown, .2, .6, 5); invisible();
     one(1045, AQUp, .2, .6, 0); verdict(AQAccepted, AQTap);
+    one(1120, AQDown, .2, .6, 5); invisible();
+    one(1170, AQUp, .2, .602, 0); verdict(AQAccepted, AQTap | AQRepeat);
+    one(1200, AQDown, .2, .6, 5); invisible();
+    one(1250, AQUp, .2, .6, 0); invisible(); verdict(AQRejected, AQBlink);
     assert(AQVisibleCount(&e) == 0);
 }
 
