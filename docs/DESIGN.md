@@ -1,0 +1,75 @@
+# Aquaman design
+
+This is the implementation plan, recorded before the first source file. The first target is an iPhone 13 (iPhone14,5) on iOS 17.0, build 21A329. The tweak runs in an existing jailbreak. It changes no firmware, driver, entitlement or sandbox policy.
+
+## One decision before routing
+
+The only touch hook goes in **backboardd**, at `-[BKHIDSystem processEvent:sender:dispatcher:]` in BackBoardHIDEventFoundation. On the normal hardware path, `_BKIOHIDEventCallback` leads to `_BKHandleIOHIDEventFromSender`. That code resolves the sender and dispatcher, then passes the address of an event reference to the shared HID system. The method forwards to the registered processor and returns 1. A withheld frame can therefore return 1 without entering the processor chain. All downstream destinations see the same decision, including SpringBoard's gesture paths. Already addressed synthetic redirects, Pencil, indirect pointers and external touchpads are outside the hardware-screen scope.
+
+I examined the iPhone14,5 restore images with `ipsw` 3.1.764. The extracted framework and daemon class dumps agree on the long-long result and inout double pointer. The selector's encoding in the framework is `q40@0:8N^^{__IOHIDEvent}16@24@32`. In each sampled framework, the method returns 1 after a call. The addresses here are **unslid inspection evidence only**. The implementation must never use an address or ivar offset.
+
+| iOS | Apple build | BackBoardHIDEventFoundation UUID | BKHIDSystem method | Direct touch processor method |
+|---|---|---|---|---|
+| 16.0 | 20A362 | 831D4021-A7C7-3F10-B1FA-856DE2B81F85 | 0x1bfbc402c | 0x10003f034 |
+| 17.0 | 21A329 | 60768CEB-0B9E-37E3-B5CB-27C4FC5D8C3F | 0x1ca7ed070 | 0x100044040 |
+| 18.0 | 22A3354 | 685AF00B-C06D-3347-A93A-0AD9DD95C672 | 0x1ce8911bc | 0x10000b078 |
+| 26.0 | 23A341 | 86FEC26B-C02A-3378-B69A-786080B64686 | 0x2224349b4 | 0x10004b5a8 |
+| 27.0 | 24A437 | E40614A8-22FD-371B-B81F-6CD4A20550AB | 0x22abcd848 | 0x22ac90e40 |
+
+For 16, 17, 18 and 26 the direct processor is in `/usr/libexec/backboardd`. On 27 the executable imports it from BackBoardHIDTouchEventProcessor. The common upstream class remains in BackBoardHIDEventFoundation. Each dump has `BKHIDPrimaryEventProcessor` and `BKHIDDirectTouchEventProcessor` with the same three-argument selector, plus `-[BKHIDDirectTouchEventProcessor _handleDirectTouchEvent:service:]`. Neither processor gets another hook. The daemon also contains `BKButtonHIDEventProcessor`. Volume key observations can share the single upstream hook without interposing on the button processor.
+
+The evidence covers the listed builds. Point releases in those OS families are a compatibility assumption subject to a version allowlist, runtime method checks and a HID round-trip check. Future families and unrecognized revisions must fail open. There is no claim of testing a jailbreak on all these systems. Independent runtime headers for comparison are available for [16](https://github.com/qingralf/iOS16-Runtime-Headers/blob/419e481cabff3393288aaa436f2d98e27bc2ed57/PrivateFrameworks/BackBoardHIDEventFoundation.framework/BKHIDSystem.h), [17.0.3](https://github.com/MTACS/iOS-17-Runtime-Headers/blob/d1d960dfaa4107765dd7fcf891e4967c0930d5fd/PrivateFrameworks/BackBoardHIDEventFoundation.framework/BKHIDSystem.h), [18](https://github.com/qingralf/iOS18-Runtime-Headers/blob/cfdd406d3a0bbac8473571dda5482e155b1cc402/PrivateFrameworks/BackBoardHIDEventFoundation.framework/BKHIDSystem.h) and [26](https://github.com/qingralf/iOS26-Runtime-Headers/blob/cbf1d4c4122f3c6807eba36693581882640e5c6c/PrivateFrameworks/BackBoardHIDEventFoundation.framework/BKHIDSystem.h).
+
+### Reproduce the inspection
+
+Obtain the Apple restore URL for a build, for example from [the 21A329 metadata](https://api.ipsw.me/v4/ipsw/iPhone14,5/21A329). Use an empty working directory for each build. The two extraction commands read the Apple distribution directly. Some versions require several GB of temporary storage.
+
+```sh
+ipsw extract --remote --ranged --files --pattern '^/usr/libexec/backboardd$' --output . "$URL"
+ipsw dyld extract "$URL" BackBoardHIDEventFoundation --arch arm64e --objc --output .
+ipsw class-dump -V --re --class '^(BKHIDSystem|BKHIDPrimaryEventProcessor|BKIOHIDService)$' BackBoardHIDEventFoundation
+ipsw class-dump -V --re --class '^(BKHIDDirectTouchEventProcessor|BKButtonHIDEventProcessor)$' ./*/usr/libexec/backboardd
+ipsw macho info -l BackBoardHIDEventFoundation
+llvm-objdump -d --mattr=+v8.3a BackBoardHIDEventFoundation
+```
+
+For 27 also extract and class-dump `BackBoardHIDTouchEventProcessor`. Inspect the callback, sender lookup, processor call and return, then verify ABI and behavior on device before extending the allowlist. No firmware images, dumps or Apple executables belong in this repository.
+
+### HID contract
+
+Use the last public typed definitions from Apple's [IOHIDFamily-1892.40.8, IOHIDEventTypes.h](https://github.com/apple-oss-distributions/IOHIDFamily/blob/1ca71a23b43de09cb3968515586840eacf817445/IOHIDFamily/IOHIDEventTypes.h). It includes [IOHIDEventFieldDefs.h](https://github.com/apple-oss-distributions/IOHIDFamily/blob/1ca71a23b43de09cb3968515586840eacf817445/IOHIDFamily/IOHIDEventFieldDefs.h) for field IDs. Event type, transducer type, orientation, phase and change masks come from the first file. Field base is type shifted left 16. LP64 IOHIDFloat is double. [IOHIDUsageTables.h](https://github.com/apple-oss-distributions/IOHIDFamily/blob/1ca71a23b43de09cb3968515586840eacf817445/IOHIDFamily/IOHIDUsageTables.h) supplies page and volume usages. [HIDEvent.m](https://github.com/apple-oss-distributions/IOHIDFamily/blob/777ccd9698845aadf711e32d843c8c9b777431d9/HID/HIDEvent.m) shows Apple's C accessors including the options argument to append and remove. Resolve the C functions dynamically and exercise a private test collection before hooking. Never dispatch the self-test.
+
+## Contact lifecycle
+
+The portable engine owns bounded slots keyed by digitizer path index. Preserve both index and identity. An index can be reused. The hand and finger records carry different masks. A change bit is not a state bit. Read touch, range and cancellation explicitly. Validate the entire collection, count, finite fields, timestamps and unique paths before changing the event or committing state. Ignore optional zero/unavailable measurements as evidence where the hardware cannot distinguish them.
+
+* **Stock** passes the original reference, original arguments and return unchanged. Keep enough bookkeeping for a mode change with fingers down.
+* **Pending** stores the original down position and attributes. No child is visible while pending. Admission emits a down at that original position, preserving an edge start, followed by the current motion or terminal sample when needed. A passing short tap produces two ordered events, even when the first opportunity to decide is lift.
+* **Visible** is the only state that can emit moves, an up or a cancel. A visible contact that turns into water emits one cancel. A cancelled or rejected contact stays hidden through its physical lift. A new index generation cannot inherit visibility.
+* **Quarantined** absorbs physical remainders, including contacts spanning the end of calibration or disabling the filter. Fresh contacts can start normally. Single-finger selection scores the whole cohort before selecting one winner. An active winner keeps its stream until lift or cancellation.
+* A parent cancel, a lost terminal reported by an empty hand, a reused index and a recording starting mid-gesture require termination of the affected visible paths. A timer handles silent holds, missing reports and calibration expiry independently of the next hardware sample. Activation of recording cancels any existing visible paths before swallowing touches.
+* Mixed frames remove only invisible paths and rebuild hand position, touch, range, phase, event mask and cumulative child mask from visible paths. Hidden edge bits must not leak into the parent. Empty output consumes the report. Delayed and recovery events use the saved original IMP and sender/dispatcher context on the HID event execution path. They never go through global injection or a second classifier.
+* Use fixed-size storage and a reserve of prebuilt, single-use IOHID collections for extra transitions. Replenish off the input path. Do not recycle an object already handed downstream. Ordinary reports need no new event objects. No disk I/O, formatting, allocation or routine logging in the HID callback. Rate-limit diagnostics for failure cases.
+
+A malformed input must pass through unchanged. If the corrupt report provides no trustworthy identity or termination, perfect reconstruction is impossible. Fail open, report the problem and recover at a stream boundary. The integrity invariant applies to well-formed input and all transitions generated by Aquaman. No tweak can guarantee that an upstream driver supplies an end or that a private API never changes.
+
+## Classification and units
+
+Timing is monotonic in milliseconds. Measure motion in normalized screen coordinates, adjusted for screen aspect when estimating distances and gravity. Track path length, displacement, radius extrema and means, minor radius, optional quality/density/irregularity, motion speed variance and alignment to screen-plane gravity. Project physical gravity into the portrait sensor coordinates used by HID. A flat phone or stale gravity sample supplies no directional evidence.
+
+1. Reject implausibly tiny or broad contacts. Leave headroom for wet fingers. Optional signal fields contribute only when present.
+2. Reject very short pulses and penalize restarts near a recent blink. Remember confirmed stationary drops in a bounded expiring table.
+3. Default hold is 80 ms. Require finger evidence before exposing a sustained contact. A lift before the hold can qualify as a tap using its entire short history. Do not let an immobile droplet through simply because time elapsed.
+4. A stable radius and near-zero jitter over time indicate a stationary drop. A slow, straight, gravity-aligned track with low speed variance indicates running water. A faster accelerating swipe has different evidence. Suspect tracks remain pending until there is enough evidence to decide.
+5. Count new paths across frames in a sliding time window. At three arrivals within 50 ms by default, raise the score needed for a new admission for a short interval. Compare candidates after processing the whole report. Use a stable tie-break.
+6. All classification cutoffs have one shared settings definition. A size or trajectory indistinguishable from a finger can still get through. No software filter can recover a finger the controller never reports or undo a gesture that has already committed.
+
+## Control plane, measurement and recovery
+
+PreferenceLoader hosts the controls. Store durable settings in a mobile preference domain and reload with Darwin notifications. The volume sequence listens for non-repeated down edges, defaults to up then down within one second, and passes both keys to stock. SpringBoard supplies feedback and gravity. It never classifies or intercepts application touches. Notifications are wakeups. Re-read durable state, clamp values and bound recording requests so replay cannot leave touch locked.
+
+Record water and wet finger in separate, automatically expiring 15-second windows, even with Shower Mode disabled. Capture summary features, including contacts still down at timeout. Store the two distributions independently, display sample counts and suggested cutoffs, and require Apply before changing preferences. Leave unmeasurable settings alone. A volume shortcut provides an early escape. Treat a missing daemon acknowledgement as a failure, not a completed capture.
+
+Log the OS, target checks and hook outcome at startup. Debug mode adds a single bounded summary per completed contact, including rule flags and verdict. Keep location comparisons in memory. Exclude raw screen coordinates, key content and app names from persistent diagnostics. Bound storage and surface file or communication failures. No telemetry leaves the phone.
+
+Host tests must replay valid and malformed streams, mixed contacts, timeouts, settings changes, quick taps, edge motion, water classes and calibration. Check package layout, control metadata, architectures and signing for both schemes. Physical classification, timing, gesture arbitration, sandbox access and injection on Dopamine need an iPhone test with a recovery path. The optional Control Center and visual diagnostics are a separate, later stage after the core build is green.
