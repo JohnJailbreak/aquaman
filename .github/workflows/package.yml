@@ -1,0 +1,78 @@
+name: Package Aquaman
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Test and package both schemes
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Verify Apple's HID constants and run sanitized replays
+        run: |
+          python3 tools/verify_hid.py
+          tools/test.sh
+      - name: Install pinned Theos, iPhoneOS 16.5 SDK and ldid
+        run: tools/bootstrap-ci.sh
+      - name: Build rootless and rootful packages
+        run: |
+          set -euo pipefail
+          umask 022
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          python3 tools/check_deb.py rootless packages/*_iphoneos-arm64.deb
+          make clean THEOS_PACKAGE_SCHEME=
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=
+          python3 tools/check_deb.py rootful packages/*_iphoneos-arm.deb
+          shasum -a 256 packages/*.deb
+      - name: Upload rootless Deb
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aquaman-rootless
+          path: packages/*_iphoneos-arm64.deb
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload rootful Deb
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aquaman-rootful
+          path: packages/*_iphoneos-arm.deb
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Attach packages to the version tag
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: aquaman-*
+          path: packages
+          merge-multiple: true
+      - name: Publish both checked packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shasum -a 256 packages/*.deb > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" packages/*.deb SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" packages/*.deb SHA256SUMS --verify-tag \
+              --generate-notes --repo "$GITHUB_REPOSITORY" --title "Aquaman $GITHUB_REF_NAME"
+          fi
