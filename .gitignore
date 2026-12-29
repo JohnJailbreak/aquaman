@@ -1,0 +1,10 @@
+.theos/
+packages/
+build/
+*.dSYM/
+*.deb
+*.ipa
+*.ipsw
+*.log
+.DS_Store
+__pycache__/
