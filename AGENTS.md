@@ -39,7 +39,7 @@ Rootless is the default. An explicitly empty scheme selects rootful. If older ve
 
 ## CI and releases
 
-The workflow runs on pushes, pull requests and manual dispatch. Check every pushed revision and wait for each run. The macOS queue can take longer than the compile. Runners install pinned inputs into their temporary directory, run the portable checks, build and inspect both schemes and upload separate artifacts.
+The workflow runs on pushes, pull requests and manual dispatch. Check every pushed revision and wait for each run. The macOS 26 Intel pool avoids capacity failures observed on hosted Arm runners. Xcode still builds both arm64 and arm64e for iOS. The job runs portable checks, installs pinned inputs into its temporary directory, builds and inspects both schemes and uploads separate artifacts. If a run ends before checkout, inspect check-run annotations for runner allocation errors.
 
 ```sh
 gh run list --commit "$(git rev-parse HEAD)"
