@@ -62,9 +62,11 @@ def check_image(image, header, expected):
         body = text.split('@interface ' + cls + ' :', 1)[-1].split('@end', 1)[0]
         if '@interface ' + cls + ' :' not in text:
             raise ValueError(f'{header} missing {cls}')
-        methods = re.findall(r'// (0x[a-f0-9A-F]+)\n- (.+);', body)
+        kind = r'\+' if sel.startswith('+') else '-'
+        name = sel.removeprefix('+')
+        methods = re.findall(r'// (0x[a-f0-9A-F]+)\n' + kind + r' (.+);', body)
         found = [int(addr, 16) for addr, decl in methods
-                 if ''.join(re.findall(r'(\w+:)', decl)) == sel or decl.endswith(')' + sel)]
+                 if ''.join(re.findall(r'(\w+:)', decl)) == name or decl.endswith(')' + name)]
         if len(found) != 1:
             raise ValueError(f'{header} expected one {cls}.{sel}, got {found}')
         wanted[cls, sel] = found[0]
@@ -114,11 +116,34 @@ def audit(directory, expected, ipsw):
     return row
 
 
+def audit_ui(directory):
+    module, lock = 'CCUIToggleModule', 'SBLockScreenManager'
+    _, cc_uuid = check_image(directory / 'ControlCenterUIKit', directory / (module+'.h'), {
+        (module, 'isSelected'): 'B16@0:8',
+        (module, 'setSelected:'): 'v20@0:8B16',
+        (module, 'refreshState'): 'v16@0:8',
+        (module, 'iconGlyph'): '@16@0:8',
+        (module, 'selectedIconGlyph'): '@16@0:8',
+        (module, 'selectedColor'): '@16@0:8',
+    })
+    _, springboard_uuid = check_image(directory / 'SpringBoard', directory / (lock+'.h'), {
+        (lock, '+sharedInstanceIfExists'): '@16@0:8',
+        (lock, 'isUILocked'): 'B16@0:8',
+    })
+    return [directory.name, cc_uuid, springboard_uuid]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ipsw', default='ipsw', help='path to ipsw for the return check')
+    parser.add_argument('--ui', action='store_true', help='check the optional module and lock methods')
     parser.add_argument('directories', type=Path, nargs='+', help='one directory per build')
     args = parser.parse_args()
+    if args.ui:
+        print('build,controlcenteruikit_uuid,springboard_uuid')
+        for directory in args.directories:
+            print(','.join(audit_ui(directory)))
+        return
     expected = targets()
     print('build,processor_image,processor_imp,handler_imp,foundation_uuid,system_imp')
     for directory in args.directories:

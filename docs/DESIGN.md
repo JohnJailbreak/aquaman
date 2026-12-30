@@ -125,3 +125,40 @@ SpringBoard requests a snapshot only while the user has opted into the live disp
 Keep the entire sampling path outside the hook. A separate worker tries the existing input lock once, reads the bounded contact table and releases the lock before IPC. Skip a frame if busy. Sample completed paths briefly to make quick taps visible. A reused slot can overwrite an outcome between samples. Never change admission, timeout, stream ordering, or contact storage for the sake of a debug frame.
 
 Use per-session Darwin notification state for compact display points. Only a random session identifier may enter a separate preference domain. Never put point values into preference dictionaries, files, notification names, clipboard diagnostics or logs. Reject stale or inconsistent frames and clear state on disconnect. This is local diagnostic IPC on a jailbroken device. Other privileged code on that device is outside the privacy boundary.
+
+### Control Center and lock-state evidence
+
+The [UI inventory](UI.csv) identifies both extracted frameworks in the five base builds listed above. The following methods were checked against the images' method records and class dumps. These are normal method calls and overrides. The single touch hook remains in BackBoard.
+
+| Class | Selector | Encoding |
+|---|---|---|
+| CCUIToggleModule | `isSelected` | `B16@0:8` |
+| CCUIToggleModule | `setSelected:` | `v20@0:8B16` |
+| CCUIToggleModule | `refreshState` | `v16@0:8` |
+| CCUIToggleModule | `iconGlyph`, `selectedIconGlyph`, `selectedColor` | `@16@0:8` |
+| SBLockScreenManager | `+sharedInstanceIfExists` | `@16@0:8` |
+| SBLockScreenManager | `isUILocked` | `B16@0:8` |
+
+For independent comparison see the 17.0.3 runtime headers for [CCUIToggleModule](https://github.com/MTACS/iOS-17-Runtime-Headers/blob/d1d960dfaa4107765dd7fcf891e4967c0930d5fd/PrivateFrameworks/ControlCenterUIKit.framework/CCUIToggleModule.h) and [SBLockScreenManager](https://github.com/MTACS/iOS-17-Runtime-Headers/blob/d1d960dfaa4107765dd7fcf891e4967c0930d5fd/PrivateFrameworks/SpringBoard.framework/SBLockScreenManager.h). Reproduce the audit inside an empty build directory with the same restore URL as for the hook.
+
+```sh
+ipsw dyld extract "$URL" \
+    /System/Library/PrivateFrameworks/ControlCenterUIKit.framework/ControlCenterUIKit \
+    /System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard \
+    --arch arm64e --objc --output .
+ipsw --no-color class-dump -V --re --class '^CCUIToggleModule$' ControlCenterUIKit > CCUIToggleModule.h
+ipsw --no-color class-dump -V --re --class '^SBLockScreenManager$' SpringBoard > SBLockScreenManager.h
+# From the repository root
+python3 tools/verify_hooks.py --ui /path/to/21A329
+```
+
+`AquamanModule.bundle` uses [CCSupport's documented 1×1 metadata](https://github.com/opa334/CCSupport/wiki). The only discovery path is `/Library/ControlCenter/Bundles` under the active jailbreak prefix. There is no load call in the other components or dependency on CCSupport. As an additional check, an instance created by a different scanner stays inert without [CCSModuleProviderManager](https://github.com/opa334/CCSupport/blob/60acdd5b60995c401d3127af716eaeb4831c92d2/Tweak.xm#L89), part of CCSupport's provider feature since 1.3. A tap writes just the enabled preference and posts the existing Darwin change notification. The module refreshes from daemon status and SpringBoard gives the same acknowledgement as for the volume keys. A module cannot override a recording.
+
+### Snapshot transfer
+
+The SpringBoard timer runs in the main run loop's common modes. It checks the lock method encodings, requires an existing unlocked manager and checks screen capture before showing markers. Missing lock information suppresses the display. Both banners and markers live in transparent windows that refuse key status and hit tests. The display converts the normalized portrait point from the main screen's fixed coordinate space to the marker view, including rotation.
+
+1. A random UUID in `com.johnjailbreak.aquaman.viewer` names each session. This domain is excluded from copied diagnostics. A session change wakes the dedicated publisher queue. SpringBoard issues a pull stamped with monotonic uptime up to 30 times per second. No pulls are made while the display is disabled.
+2. The worker checks freshness and uses a nonblocking try-lock. It samples the existing tracks only, excluding contacts that began before the session, stock input, calibration and bypass. A visible path is green. A hidden path is red. For up to 160 ms after lift, a free slot can still show whether a matching up was actually delivered. A revoked path remains red. This is a sampled display, so very short and immediately replaced paths can be missed.
+3. After unlocking, the worker quantizes each position to 9 bits horizontally and 10 vertically. Two bits give the verdict. Each of six 64-bit state words holds two markers plus 22 bits of the request time. A separate header commits the full request time and occupancy mask last. The reader checks the header and time tags before drawing. A frame older than 150 ms, a future frame, a malformed word or a race clears the display.
+4. Disappearing pairs are zeroed. Disconnect cancels registrations and clears the states. An independent expiry clears nonempty states if SpringBoard stops pulling. An IPC failure can only cost display frames. No per-report display branch, copy, allocation or notification is required, even while viewing. The only input-side interaction is a short read of up to 12 tracks by the worker.

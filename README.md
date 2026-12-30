@@ -4,7 +4,7 @@
 
 This is an experimental input filter. Its first device target is an **iPhone 13 on iOS 17.0 (21A329) with Dopamine 3**. The build and input replays can be checked on a computer. Real wet-screen accuracy, injection and gesture handling still need phone testing. Keep the phone unplugged around water. Software cannot protect hardware from liquid damage.
 
-[Download releases](https://github.com/JohnJailbreak/aquaman/releases) · [GitHub Actions](https://github.com/JohnJailbreak/aquaman/actions/workflows/package.yml) · [Technical design](docs/DESIGN.md) · [Build guide](AGENTS.md)
+[Download the latest release](https://github.com/JohnJailbreak/aquaman/releases/latest) · [Phone test checklist](docs/DEVICE_TEST.md) · [GitHub Actions](https://github.com/JohnJailbreak/aquaman/actions/workflows/package.yml) · [Technical design](docs/DESIGN.md) · [Build guide](AGENTS.md)
 
 ## Install from Windows or an iPhone
 
@@ -16,7 +16,7 @@ This is an experimental input filter. Its first device target is an **iPhone 13 
    | **Rootless, including Dopamine** | `_iphoneos-arm64.deb` | `/var/jb/Library/` |
    | Rootful | `_iphoneos-arm.deb` | `/Library/` |
 
-3. You can check the file against the release’s `SHA256SUMS`. On Windows, run `Get-FileHash .\com.johnjailbreak.aquaman_0.1.0_iphoneos-arm64.deb -Algorithm SHA256` in PowerShell with the name of your download. Transfer the Deb to the phone if needed. An Actions artifact is a ZIP. Extract it first.
+3. You can check the file against the release’s `SHA256SUMS`. On Windows, run `Get-FileHash .\com.johnjailbreak.aquaman_0.2.0_iphoneos-arm64.deb -Algorithm SHA256` in PowerShell with the name of your download. Transfer the Deb to the phone if needed. An Actions artifact is a ZIP. Extract it first.
 4. In Files, share the Deb to **Sileo**, review the package and confirm installation. In **Filza**, tap the Deb and choose **Install**. Sileo can resolve dependencies. Filza users should install them first. The package needs a `mobilesubstrate` provider, `preferenceloader` and `firmware (>= 16.0)`. Your jailbreak must allow tweak injection into `backboardd` and SpringBoard.
 5. After installation or an upgrade, restart userspace using the jailbreak’s own controls so the new libraries load in both processes. Open **Settings → Aquaman → Startup check** before turning Shower Mode on. Later settings changes take effect immediately without a respring.
 
@@ -28,6 +28,20 @@ If the pane is missing, check PreferenceLoader and the package architecture. If 
 - Choose the reverse order, change the time window or disable the shortcut under **Hardware shortcut**. Keep the shortcut enabled until you have tested recovery.
 - A short banner and a haptic indicate a mode change acknowledged by the daemon. Check the pane’s live status if you see neither.
 - Single finger is on by default. Turn it off for pinch or multi-finger gestures. A new contact normally waits 80 ms. A plausible shorter tap is delivered at lift. This changes typing and swipe timing.
+
+### Optional Control Center button
+
+Starting with 0.2.0, if you have **CCSupport 1.3 or later** on a compatible jailbreak, open **Settings → Control Center**, find **Shower Mode** under More Controls and add it. On iOS 17 pull down from the top right and tap the droplet. The filled, cyan selection follows the mode acknowledged by backboardd. Changes made with the hardware shortcut or Settings also update the button. The toggle stays inactive during calibration or without a ready daemon.
+
+The package works without CCSupport. Its loader discovers a separate 1×1 module when available. If the button is missing, check CCSupport compatibility and restart userspace after installing it. Other iOS versions may use a different editor or lack working third-party module support.
+
+### See which touches passed
+
+In **Settings → Aquaman → Diagnostics**, turn on **Live contact overlay**, then turn on Shower Mode. Logging can stay off. A **green ring with a dot** means accepted. A **red ring with a cross** means rejected or cancelled. Pending contacts stay invisible until the decision. Try a short tap and a slow drag. In Single finger mode, add a second finger while dragging the first.
+
+The display requests up to 30 snapshots a second. A lifted contact can linger for 160 ms. A busy filter or rapid reuse of the same slot can skip a marker. The display pauses while the phone is locked, during screen recording or mirroring detected by iOS, and during calibration. It also stops whenever Shower Mode is off. Its switch stays saved across mode changes.
+
+**Turn the overlay off before typing sensitive information.** Anyone looking at the screen can see where you touch. The tweak sends display points locally through temporary notification state. No raw coordinates go into preferences, log files or the copied report. A random session identifier is stored separately while connected. A privileged tweak on the same phone could observe the session.
 
 ## Check that filtering is live
 
@@ -89,6 +103,7 @@ Main controls and diagnostics appear on the first page. The remaining rows are i
 | Setting | Default | Unit | Allowed | Effect |
 |---|---:|---|---|---|
 | Contact logging | Off | switch | Off / On | Log one summary per contact in Shower Mode and calibration. No raw coordinates. |
+| Live contact overlay | Off | switch | Off / On | In Shower Mode show accepted contacts in green and rejected contacts in red. Independent of logging. |
 
 ### Timing
 
@@ -168,3 +183,4 @@ Main controls and diagnostics appear on the first page. The remaining rows are i
 - Slow downhill swipes and very still holds can be rejected. Gravity detection depends on orientation or accelerometer data. A flat phone or missing data limits running-water detection. A completely silent visible contact is cancelled after the missing-report timeout.
 - The filter targets built-in direct finger input. Pencil, touchpads, external digitizers and separately addressed synthetic events are outside its scope. When switching off, a contact whose start was suppressed stays hidden until it lifts. Fresh touches follow stock routing.
 - Corrupt upstream events pass through. A private API change, an injection exclusion or a sandbox rule can disable filtering, logging or feedback. Calibration and file access must be verified on the phone. No kernel driver or touch-controller firmware is changed.
+- The Control Center module and live overlay are optional. If you see no markers, first check for increasing screen reports, an active mode, no recording in progress and working SpringBoard feedback. Use the [phone checklist](docs/DEVICE_TEST.md) to report a blank overlay or an offset after rotation.

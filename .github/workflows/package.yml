@@ -85,6 +85,19 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" packages/*.deb SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
           else
+            guide="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
+            notes=$(cat <<EOF
+          **Dopamine and other rootless jailbreaks** — download **com.johnjailbreak.aquaman_${version}_iphoneos-arm64.deb**.
+
+          **Rootful jailbreaks** — use **com.johnjailbreak.aquaman_${version}_iphoneos-arm.deb** instead. Install only one Deb. Verify it against SHA256SUMS.
+
+          This is an experimental system input filter. Start with dry glass. Install with Sileo or Filza, restart userspace, then check for increasing screen reports in Settings → Aquaman → Startup check. The default shortcut is Volume Up then Volume Down within one second.
+
+          CCSupport is optional. The live overlay is off by default. Phone testing is still needed for wet-screen accuracy and gesture handling.
+
+          [Install and recovery instructions]($guide/README.md) · [Phone test checklist]($guide/docs/DEVICE_TEST.md)
+          EOF
+            )
             gh release create "$GITHUB_REF_NAME" packages/*.deb SHA256SUMS --verify-tag \
-              --generate-notes --repo "$GITHUB_REPOSITORY" --title "Aquaman $GITHUB_REF_NAME"
+              --generate-notes --notes "$notes" --repo "$GITHUB_REPOSITORY" --title "Aquaman $GITHUB_REF_NAME"
           fi
