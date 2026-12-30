@@ -1,0 +1,10 @@
+// Exact LP64 encodings checked against the method metadata. The first entry is the only hook.
+AQ_TARGET(BKHIDSystem, "processEvent:sender:dispatcher:", "q40@0:8N^^{__IOHIDEvent}16@24@32")
+AQ_TARGET(BKHIDSystem, "_asyncScheduleWithHIDEventQuue:", "v24@0:8@?16")
+AQ_TARGET(BKHIDPrimaryEventProcessor, "processEvent:sender:dispatcher:", "q40@0:8N^^{__IOHIDEvent}16@24@32")
+AQ_TARGET(BKHIDDirectTouchEventProcessor, "processEvent:sender:dispatcher:", "q40@0:8N^^{__IOHIDEvent}16@24@32")
+AQ_TARGET(BKHIDDirectTouchEventProcessor, "_handleDirectTouchEvent:service:", "v32@0:8^{__IOHIDEvent=}16@24")
+AQ_TARGET(BKIOHIDService, "isBuiltIn", "B16@0:8")
+AQ_TARGET(BKIOHIDService, "primaryUsagePage", "I16@0:8")
+AQ_TARGET(BKIOHIDService, "primaryUsage", "I16@0:8")
+AQ_TARGET(BKIOHIDService, "senderID", "Q16@0:8")

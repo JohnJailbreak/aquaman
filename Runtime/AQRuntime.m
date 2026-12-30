@@ -46,20 +46,11 @@ typedef struct {
 
 static double nowMS(void) { return (double)mach_absolute_time() * tickMS; }
 
-static bool inspect(Class cls, SEL cmd, const char *signature, NSMutableString *report) {
-    Method method = cls ? class_getInstanceMethod(cls, cmd) : NULL;
-    const char *code = method ? method_getTypeEncoding(method) : NULL;
-    bool ok = code && (!signature || !strcmp(code,signature));
-    [report appendFormat:@" %s.%s=%s", cls ? class_getName(cls) : "missing-class",
-     sel_getName(cmd), ok ? "ok" : (method ? "ABI-mismatch" : "missing")];
-    return ok;
-}
-
-static Class lookup(const char *name, NSMutableString *report) {
-    Class cls = objc_lookUpClass(name);
-    if (!cls) [report appendFormat:@" %s=missing",name];
-    return cls;
-}
+static const struct { const char *cls, *method, *encoding; } targets[] = {
+#define AQ_TARGET(cls, name, encoding) { #cls, name, encoding },
+#include "AQTargets.def"
+#undef AQ_TARGET
+};
 
 static bool preflight(NSMutableString *report) {
     NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
@@ -67,22 +58,19 @@ static bool preflight(NSMutableString *report) {
      (long)v.minorVersion,(long)v.patchVersion];
     bool supported = AQVersionSupported(v.majorVersion, v.minorVersion);
     if (!supported) [report appendString:@" unsupported-OS"];
-    const char *encoding = "q40@0:8N^^{__IOHIDEvent}16@24@32";
-    entry = sel_registerName("processEvent:sender:dispatcher:");
-    Class system = lookup("BKHIDSystem", report);
-    Class primary = lookup("BKHIDPrimaryEventProcessor", report);
-    Class direct = lookup("BKHIDDirectTouchEventProcessor", report);
-    Class service = lookup("BKIOHIDService", report);
-    bool valid = inspect(system, entry, encoding, report);
-    valid &= inspect(primary, entry, encoding, report);
-    valid &= inspect(direct, entry, encoding, report);
-    valid &= inspect(direct, sel_registerName("_handleDirectTouchEvent:service:"),
-                     "v32@0:8^{__IOHIDEvent=}16@24", report);
-    valid &= inspect(system, @selector(_asyncScheduleWithHIDEventQuue:), "v24@0:8@?16", report);
-    valid &= inspect(service, @selector(isBuiltIn), "B16@0:8", report);
-    valid &= inspect(service, @selector(primaryUsagePage), "I16@0:8", report);
-    valid &= inspect(service, @selector(primaryUsage), "I16@0:8", report);
-    valid &= inspect(service, @selector(senderID), "Q16@0:8", report);
+    bool valid = true;
+    Class system = Nil;
+    for (size_t i = 0; i < sizeof targets / sizeof *targets; ++i) {
+        Class cls = objc_lookUpClass(targets[i].cls);
+        SEL method = sel_registerName(targets[i].method);
+        Method m = cls ? class_getInstanceMethod(cls, method) : NULL;
+        const char *actual = m ? method_getTypeEncoding(m) : NULL;
+        bool ok = actual && !strcmp(actual, targets[i].encoding);
+        [report appendFormat:@" %s.%s=%s", targets[i].cls, targets[i].method,
+         ok ? "ok" : !cls ? "missing-class" : !m ? "missing" : "ABI-mismatch"];
+        valid &= ok;
+        if (i == 0) { system = cls; entry = method; }
+    }
     if (!supported || !valid) return false;
     preHook = class_getMethodImplementation(system, entry);
     return preHook && AQResolveIO(report);

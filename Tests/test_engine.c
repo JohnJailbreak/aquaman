@@ -61,6 +61,14 @@ static void settings(void) {
     assert(AQVersionSupported(16, 0) && AQVersionSupported(17, 0) && AQVersionSupported(18, 2));
     assert(AQVersionSupported(26, 0) && AQVersionSupported(27, 0));
     assert(!AQVersionSupported(15, 7) && !AQVersionSupported(28, 0) && !AQVersionSupported(17, 99));
+    const long families[][2] = {{16,7}, {17,7}, {18,7}, {26,6}, {27,3}};
+    for (size_t i = 0; i < LEN(families); ++i) {
+        long major = families[i][0], last = families[i][1];
+        assert(!AQVersionSupported(major, -1));
+        for (long minor = 0; minor <= last; ++minor) assert(AQVersionSupported(major, minor));
+        assert(!AQVersionSupported(major, last+1));
+    }
+    for (long major = 19; major < 26; ++major) assert(!AQVersionSupported(major, 0));
     AQShortcut k = {0};
     assert(!AQPress(&k, &s, true, true, 0));
     assert(!AQPress(&k, &s, true, true, 5));
