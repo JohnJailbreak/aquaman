@@ -36,7 +36,7 @@ static NSMutableString *startupReport;
 static atomic_bool disabled = true;
 
 typedef struct {
-    AQShell extra[3];
+    AQShell extra[AQExtraLimit];
     unsigned count;
     bool forward;
     __strong id system, sender, dispatcher;
@@ -88,6 +88,12 @@ static bool preflight(NSMutableString *report) {
     return preHook && AQResolveIO(report);
 }
 
+static bool canAdmit(unsigned count, unsigned cancelling) {
+    bool ready = AQReserveReady(count, cancelling);
+    if (!ready) AQReportFault(AQThrottled);
+    return ready;
+}
+
 bool AQStartup(void) {
     NSMutableString *report = startupReport = [NSMutableString string];
     bool ready = false;
@@ -99,6 +105,7 @@ bool AQStartup(void) {
             ready = preflight(report);
         }
         AQInit(&engine, ready ? AQReadSettings() : AQDefaults());
+        engine.canAdmit = canAdmit;
     } @catch (NSException *exception) {
         ready = false;
         [report appendFormat:@" startup-exception=%@",exception.name];
@@ -136,7 +143,7 @@ static void releaseExtra(Delivery *d) {
 
 static bool addExtra(Delivery *d, const AQOutput *out, uint64_t ts) {
     if (!out->count) return true;
-    if (d->count >= 3 || !d->call || !d->sender || !d->system) return false;
+    if (d->count >= AQExtraLimit || !d->call || !d->sender || !d->system) return false;
     AQShell *shell = &d->extra[d->count];
     if (!AQTakeShell(out->count, shell)) return false;
     ++d->count;
@@ -158,8 +165,9 @@ static bool prepare(AQPlan *plan, Delivery *d, const AQRaw *raw, uint64_t ts) {
     }
     AQTimes times;
     if (!AQSequence(plan, ts, lastSent, frameSpacing, &times)) return false;
-    if (!addExtra(d, &plan->cancel, times.cancel)) return false;
-    if (!addExtra(d, &plan->begin, times.begin)) return false;
+    AQBatch extras = AQExtras(plan, &times, raw != NULL);
+    for (unsigned i = 0; i < extras.count; ++i)
+        if (!addExtra(d, extras.items[i].frame, extras.items[i].timestamp)) return false;
     if (raw) {
         if (plan->current.count && !AQRewrite(&AQSystemHID, raw, &plan->current)) return false;
         if (plan->current.count && ts < times.current) {
@@ -170,7 +178,7 @@ static bool prepare(AQPlan *plan, Delivery *d, const AQRaw *raw, uint64_t ts) {
                         AQSystemHID.setTime(raw->child[i], times.current);
             }
         }
-    } else if (!addExtra(d, &plan->current, times.current)) return false;
+    }
     lastSent = times.last;
     return true;
 }

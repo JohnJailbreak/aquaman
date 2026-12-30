@@ -26,8 +26,6 @@ static AQLabel capturing;
 static NSMutableDictionary *status;
 static BOOL fileDenied;
 
-dispatch_queue_t AQWorker(void) { return worker; }
-
 static void publish(void) {
     status[@"updated"] = @(NSDate.date.timeIntervalSince1970);
     status[@"screenReports"] = @(atomic_load_explicit(&screenReports, memory_order_relaxed));
@@ -183,7 +181,8 @@ void AQDiagnosticsStart(NSString *report, BOOL ready, BOOL active) {
             "Preference changes could not be saved.",
             "Unexpected digitizer source. Passing it through.",
             "Recording request expired or another recording is active.",
-            "Invalid HID timestamp. Passing through."
+            "Invalid HID timestamp. Passing through.",
+            "Reserve low. New contact suppressed to preserve existing touch endings."
         };
         unsigned long bits = dispatch_source_get_data(faultSource);
         if (bits & (1ul << AQException)) {

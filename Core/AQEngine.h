@@ -18,7 +18,7 @@ typedef enum {
     AQIrregular = 1u << 12, AQWeak = 1u << 13, AQInterrupted = 1u << 14,
     AQTimeout = 1u << 15, AQTap = 1u << 16, AQMotion = 1u << 17,
     AQNoSize = 1u << 18, AQDownhill = 1u << 19, AQModeChange = 1u << 20,
-    AQRepeat = 1u << 21
+    AQRepeat = 1u << 21, AQCapacity = 1u << 22
 } AQRule;
 
 typedef struct {
@@ -79,6 +79,8 @@ typedef struct { double x, y, until; unsigned rule; } AQSpot;
 
 typedef struct {
     AQSettings settings;
+    // Optional admission veto. Existing streams can always end or cancel.
+    bool (*canAdmit)(unsigned visible, unsigned cancelling);
     AQGravity gravity;
     AQLabel recording;
     double until, lastReport, evaluated, strictUntil;

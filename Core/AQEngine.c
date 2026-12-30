@@ -257,6 +257,16 @@ static unsigned elect(AQEngine *e, unsigned candidates, AQPlan *plan) {
     if (!candidates) return 0;
     AQOutput *out = &plan->begin;
     out->before = AQVisibleCount(e);
+    unsigned size = out->before + (unsigned)__builtin_popcount(candidates);
+    if (e->canAdmit && !e->canAdmit(size, plan->cancel.count)) {
+        // Never expose an orphan move/up if a deferred begin cannot be built.
+        for (unsigned i = 0; i < AQ_PATHS; ++i) {
+            if (!(candidates & (1u << i))) continue;
+            e->tracks[i].rules |= AQCapacity;
+            e->tracks[i].state = AQHidden;
+        }
+        return 0;
+    }
     for (unsigned i = 0; i < AQ_PATHS; ++i) {
         AQTrack *t = &e->tracks[i];
         if (visible(t)) append(out, t->shown, AQStationary);

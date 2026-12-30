@@ -102,6 +102,21 @@ static bool fill(void) {
     return true;
 }
 
+// The caller is the only consumer and holds the input lock. The producer
+// can only increase these counts. Preserve a cancellation for each possible
+// remaining hand size, even after a cancel + begin + catch-up sequence.
+bool AQReserveReady(unsigned count, unsigned cancelling) {
+    if (!count || count > AQ_PATHS || cancelling > AQ_PATHS) return false;
+    for (unsigned n = 1; n <= count || n <= cancelling; ++n) {
+        unsigned needed = AQReserveMinimum(n, count, cancelling);
+        for (unsigned j = 0; j < depth(n) && needed; ++j) {
+            if (atomic_load_explicit(&pool[n-1][j].state, memory_order_acquire) == Available) --needed;
+        }
+        if (needed) { dispatch_source_merge_data(refill, 1); return false; }
+    }
+    return true;
+}
+
 bool AQTakeShell(unsigned n, AQShell *s) {
     if (n == 0 || n > AQ_PATHS) return false;
     for (unsigned j = 0; j < depth(n); j++) {

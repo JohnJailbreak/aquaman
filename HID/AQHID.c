@@ -5,6 +5,33 @@
 #define M(name) kIOHIDDigitizerEvent##name
 #define P(name) kIOHIDEventPhase##name
 
+// Each output contains a whole hand, including any stationary fingers. A
+// hardware report supplies the current hand itself. A timer needs all three.
+AQBatch AQExtras(const AQPlan *plan, const AQTimes *times, bool nativeReport) {
+    const AQExtra choices[] = {
+        { &plan->cancel, times->cancel },
+        { &plan->begin, times->begin },
+        { nativeReport ? NULL : &plan->current, times->current }
+    };
+    _Static_assert(sizeof choices / sizeof *choices == AQExtraLimit, "delivery capacity");
+    AQBatch batch = {0};
+    for (unsigned i = 0; i < AQExtraLimit; ++i) {
+        if (choices[i].frame && choices[i].frame->count)
+            batch.items[batch.count++] = choices[i];
+    }
+    return batch;
+}
+
+// Account for what this report will spend, then keep one way to terminate
+// every possible remaining hand size. A cancellation can be smaller than the
+// replacement hand and must not take that smaller hand's final spare.
+unsigned AQReserveMinimum(unsigned size, unsigned admitting, unsigned cancelling) {
+    if (!size || size > AQ_PATHS) return 0;
+    unsigned protected = size <= admitting ? 1u : 0u;
+    unsigned beginAndMotion = size == admitting ? 2u : 0u;
+    return protected + beginAndMotion + (unsigned)(size == cancelling);
+}
+
 // Give a deferred tap two distinct, ordered timestamps. Use at most one
 // sampling interval and never cross a previous delivery, even after a timer.
 bool AQSequence(const AQPlan *plan, uint64_t stamp, uint64_t last, uint64_t spacing, AQTimes *out) {

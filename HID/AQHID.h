@@ -34,6 +34,11 @@ typedef struct {
 } AQShell;
 
 typedef struct { uint64_t cancel, begin, current, last; } AQTimes;
+enum { AQExtraLimit = 3 };
+typedef struct { const AQOutput *frame; uint64_t timestamp; } AQExtra;
+typedef struct { unsigned count; AQExtra items[AQExtraLimit]; } AQBatch;
+AQBatch AQExtras(const AQPlan *plan, const AQTimes *times, bool nativeReport);
+unsigned AQReserveMinimum(unsigned size, unsigned admitting, unsigned cancelling);
 bool AQSequence(const AQPlan *plan, uint64_t stamp, uint64_t last, uint64_t spacing, AQTimes *out);
 AQReadResult AQDecode(const AQHID *api, AQEvent event, double ms, AQRaw *raw);
 bool AQVolume(const AQHID *api, AQEvent event, bool *up, bool *pressed);

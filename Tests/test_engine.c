@@ -229,6 +229,41 @@ static void groups(void) {
     char tiny[1]; AQRuleNames(UINT32_MAX, tiny, sizeof tiny); assert(tiny[0] == 0);
 }
 
+static bool noReserve(unsigned size, unsigned cancelling) {
+    assert(size == 1 || size == 2);
+    assert(cancelling == 0);
+    return false;
+}
+
+static void saturation(void) {
+    init();
+    e.canAdmit = noReserve;
+    one(10, AQDown, .1, .7, 4);
+    one(65, AQUp, .1, .7, 0); invisible(); verdict(AQRejected, AQCapacity | AQTap);
+    assert(!AQVisibleCount(&e));
+    init();
+    e.settings.single = 0;
+    one(0, AQDown, .5, .99, 5);
+    one(90, AQMove, .5, .6, 5);
+    assert(plan.begin.count == 1 && AQVisibleCount(&e) == 1);
+    e.canAdmit = noReserve;
+    AQPoint batch[] = {point(1,AQMove,.5,.55,5), point(2,AQDown,.4,.4,5)};
+    sendFrame(100,batch,2);
+    assert(!plan.begin.count && plan.current.count == 1);
+    batch[0].y = .4; batch[1].phase = AQMove; batch[1].x = .45;
+    sendFrame(190,batch,2);
+    assert(!plan.begin.count && plan.current.count == 1 && AQVisibleCount(&e) == 1);
+    assert(plan.current.points[0].index == 1);
+    batch[1].phase = AQUp;
+    sendFrame(200,batch,2);
+    assert(plan.current.count == 1 && !plan.begin.count);
+    verdict(AQRejected,AQCapacity);
+    AQInput cancel = {.ms=230,.cancelAll=true};
+    assert(AQProcess(&e,&cancel,&plan));
+    assert(!AQVisibleCount(&e) && plan.cancel.count == 1 && plan.cancel.points[0].index == 1);
+    verdict(AQCancelled,AQInterrupted);
+}
+
 static void transitions(void) {
     AQInit(&e, AQDefaults());
     one(0, AQDown, .2, .2, 4);
@@ -388,7 +423,7 @@ static void randomStream(void) {
 }
 
 int main(void) {
-    settings(); stockAndTaps(); water(); gestures(); groups(); transitions(); malformed(); randomStream();
+    settings(); stockAndTaps(); water(); gestures(); groups(); saturation(); transitions(); malformed(); randomStream();
     printf("Engine passed %lu report and lifecycle checks\n", checks);
     return 0;
 }

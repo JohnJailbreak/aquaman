@@ -3,11 +3,10 @@
 
 typedef enum {
     AQBadReport = 0, AQNoReserve, AQException, AQOverflow, AQSettingsError, AQWrongSource,
-    AQRejectedRequest, AQLateClock, AQFaultCount
+    AQRejectedRequest, AQLateClock, AQThrottled, AQFaultCount
 } AQFault;
 
 void AQDiagnosticsStart(NSString *report, BOOL ready, BOOL active);
-dispatch_queue_t AQWorker(void);
 void AQReportFault(AQFault fault);
 void AQReportPlan(const AQPlan *plan, bool debug);
 void AQReportStart(AQLabel label, NSString *identifier);

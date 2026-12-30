@@ -186,7 +186,7 @@ void AQRuleNames(uint32_t rules, char *dest, size_t capacity) {
     static const char *const names[] = {
         "small", "large", "thin", "pulse", "blink", "still", "spot", "flow", "spray",
         "single", "quality", "density", "irregular", "score", "interrupted", "timeout",
-        "tap", "motion", "size-unavailable", "downhill", "mode-change", "repeat"
+        "tap", "motion", "size-unavailable", "downhill", "mode-change", "repeat", "capacity"
     };
     if (!capacity) return;
     size_t used = 0;
