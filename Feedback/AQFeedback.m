@@ -2,6 +2,7 @@
 #import <CoreMotion/CoreMotion.h>
 #import <os/log.h>
 #import "AQStore.h"
+#import "AQOverlay.h"
 
 static UIWindow *banner;
 static CMMotionManager *motion;
@@ -10,7 +11,19 @@ static int gravityToken = -1;
 static double gravityX, gravityY, sampleTime;
 static BOOL tracking;
 
-static UIWindow *overlayWindow(void) {
+@interface AQPassiveWindow : UIWindow
+@end
+
+@implementation AQPassiveWindow
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point;
+    (void)event;
+    return nil;
+}
+@end
+
+UIWindow *AQFeedbackWindow(void) {
     UIWindowScene *scene = nil;
     for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes) {
         if (![candidate isKindOfClass:UIWindowScene.class]) continue;
@@ -18,8 +31,8 @@ static UIWindow *overlayWindow(void) {
         if (windowScene.screen != UIScreen.mainScreen) continue;
         if (!scene || candidate.activationState == UISceneActivationStateForegroundActive) scene = windowScene;
     }
-    UIWindow *w = scene ? [[UIWindow alloc] initWithWindowScene:scene] :
-                          [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    UIWindow *w = scene ? [[AQPassiveWindow alloc] initWithWindowScene:scene] :
+                          [[AQPassiveWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     w.backgroundColor = UIColor.clearColor;
     w.windowLevel = UIWindowLevelAlert + 2;
     w.userInteractionEnabled = NO;
@@ -34,7 +47,7 @@ static void feedback(BOOL enabled) {
         initWithStyle:enabled ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleLight];
     [impact impactOccurred];
     banner.hidden = YES;
-    UIWindow *w = overlayWindow();
+    UIWindow *w = AQFeedbackWindow();
     banner = w;
     UIView *root = w.rootViewController.view;
     UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark];
@@ -139,8 +152,11 @@ static void trackGravity(BOOL active) {
 
 static void refresh(void) {
     NSDictionary *state = AQRead(AQRuntimeDomain);
-    trackGravity([state[@"ready"] boolValue] &&
-                 ([state[@"active"] boolValue] || [state[@"recording"] integerValue] != AQNormal));
+    BOOL ready = [state[@"ready"] boolValue], active = [state[@"active"] boolValue];
+    BOOL recording = [state[@"recording"] integerValue] != AQNormal;
+    trackGravity(ready && (active || recording));
+    AQSettings settings = AQReadSettings();
+    AQUpdateOverlay(ready && active && !recording && settings.enabled != 0 && settings.overlay != 0);
 }
 
 static void relayLog(void) {
@@ -171,6 +187,7 @@ __attribute__((constructor)) static void installFeedback(void) {
         int token;
         notify_register_check(AQ_GRAVITY, &gravityToken);
         notify_register_dispatch(AQ_STATUS, &token, main, ^(int t) { (void)t; refresh(); });
+        notify_register_dispatch(AQ_CHANGED, &token, main, ^(int t) { (void)t; refresh(); });
         notify_register_dispatch(AQ_FEEDBACK, &token, main, ^(int t) {
             (void)t;
             feedback([AQRead(AQRuntimeDomain)[@"active"] boolValue]);

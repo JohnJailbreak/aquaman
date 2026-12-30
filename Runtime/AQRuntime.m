@@ -1,4 +1,5 @@
 #import "AQRuntime.h"
+#import "AQPublisher.h"
 #import <objc/runtime.h>
 #include <mach/mach_time.h>
 #include <math.h>
@@ -45,6 +46,15 @@ typedef struct {
 } Delivery;
 
 static double nowMS(void) { return (double)mach_absolute_time() * tickMS; }
+
+// Called only by the optional display worker. No IPC with the input lock held.
+bool AQCopyDisplay(double since, AQDisplay *result) {
+    if (atomic_load_explicit(&disabled,memory_order_acquire) ||
+        !os_unfair_lock_trylock(&stateLock)) return false;
+    AQSampleDisplay(&engine,since,nowMS(),result);
+    os_unfair_lock_unlock(&stateLock);
+    return true;
+}
 
 static const struct { const char *cls, *method, *encoding; } targets[] = {
 #define AQ_TARGET(cls, name, encoding) { #cls, name, encoding },
@@ -308,6 +318,7 @@ void AQListen(bool initialized) {
         gravityUpdated = nowMS();
         os_unfair_lock_unlock(&stateLock);
     });
+    AQStartPublisher(engine.settings.overlay != 0 && engine.settings.enabled != 0);
     atomic_store_explicit(&disabled, false, memory_order_release);
 }
 

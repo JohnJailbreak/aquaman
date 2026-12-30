@@ -76,7 +76,7 @@ def verify_code_pages(binary, offset, size):
     raise ValueError('missing code directory')
 
 
-def macho(file, data, rootless):
+def macho(file, data, rootless, has_display):
     magic, count = struct.unpack_from('>II', data)
     check(magic == 0xcafebabe and count == 2, f'{file}: expected a binary with two slices')
     subtypes = set()
@@ -113,6 +113,14 @@ def macho(file, data, rootless):
         check(not any('ccsupport' in lib.lower() for lib in libs), 'CCSupport must remain optional')
         cc = any('/ControlCenterUIKit.framework/' in lib for lib in libs)
         check(cc == (file == 'AquamanModule'), f'{file}: unexpected ControlCenterUIKit linkage')
+        check((b'processEvent:sender:dispatcher:' in binary) == (file == 'Aquaman.dylib'),
+              f'{file}: incorrect HID hook scope')
+        check((b'AQMarkerView' in binary) == (has_display and file == 'AquamanFeedback.dylib'),
+              f'{file}: overlay view must be isolated to SpringBoard')
+        check((b'com.johnjailbreak.aquaman.live.' in binary) == (has_display and file.endswith('.dylib')),
+              f'{file}: incorrect display channel scope')
+        if has_display and file == 'AquamanFeedback.dylib':
+            check(b'SBLockScreenManager' in binary and b'AQPassiveWindow' in binary, 'overlay safeguards missing')
         if file == 'AquamanModule':
             # Theos bundle.mk builds the executable as a dylib with this install name.
             path = (b'/var/jb' if rootless else b'') + b'/Library/ControlCenter/Bundles/AquamanModule.bundle/'
@@ -123,7 +131,6 @@ def macho(file, data, rootless):
             required = ('@rpath/' if rootless else '/Library/Frameworks/') + 'CydiaSubstrate.framework/CydiaSubstrate'
             check(required in libs, f'wrong Substrate linkage {libs}')
             check(not any('/UIKit.framework/' in lib for lib in libs), 'unexpected UIKit link inside backboardd')
-            check(b'processEvent:sender:dispatcher:' in binary, 'missing BKHIDSystem hook selector')
         if rootless and file.endswith('.dylib'):
             check('/var/jb/Library/Frameworks' in paths, 'rootless rpath missing')
         if not rootless:
@@ -159,7 +166,8 @@ def verify(path, scheme):
     check(entry['bundle'] == info['CFBundleExecutable'] == 'AquamanPrefs', 'preference bundle mismatch')
     check(entry['detail'] == info['NSPrincipalClass'] == 'AQRootListController', 'preference controller mismatch')
     binaries = [dynamic+'Aquaman.dylib', dynamic+'AquamanFeedback.dylib', prefs+'AquamanPrefs']
-    if meta['Version'] != '0.1.0':
+    has_display = meta['Version'] != '0.1.0'
+    if has_display:
         module = 'ControlCenter/Bundles/AquamanModule.bundle/'
         cc = plist(module+'Info.plist')
         check(cc['CFBundleExecutable'] == 'AquamanModule' and cc['NSPrincipalClass'] == 'AQShowerModule'
@@ -179,7 +187,7 @@ def verify(path, scheme):
     for name in binaries:
         mode, data = files[prefix+name]
         check(mode & 0o111 == 0o111, f'{name}: executable bit missing')
-        macho(name.split('/')[-1], data, rootless)
+        macho(name.split('/')[-1], data, rootless, has_display)
     print(f'{path}: {scheme}, {arch}, iOS 16.0, arm64 + arm64e, signatures, dependencies and payload checked')
 
 

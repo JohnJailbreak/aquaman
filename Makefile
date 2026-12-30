@@ -7,16 +7,19 @@ include $(THEOS)/makefiles/common.mk
 
 AQ_FLAGS := -ICore -IHID -IRuntime -IShared -Wall -Wextra -Werror
 AQ_SHARED := Shared/AQStore.m Core/AQSettings.c
+AQ_DISPLAY := Shared/AQChannel.c Core/AQDisplay.c
 TWEAK_NAME := Aquaman AquamanFeedback
 
 Aquaman_FILES := Aquaman.x Runtime/AQIO.m Runtime/AQRuntime.m Runtime/AQDiagnostics.m \
-    Core/AQEngine.c Core/AQClassifier.c Core/AQCalibration.c HID/AQHID.c $(AQ_SHARED)
+    Core/AQEngine.c Core/AQClassifier.c Core/AQCalibration.c HID/AQHID.c $(AQ_SHARED) \
+    Runtime/AQPublisher.m $(AQ_DISPLAY)
 Aquaman_CFLAGS := $(AQ_FLAGS) -fobjc-arc
 Aquaman_FRAMEWORKS := Foundation CoreFoundation
 
-AquamanFeedback_FILES := Feedback/AQFeedback.m Core/AQCalibration.c $(AQ_SHARED)
+AquamanFeedback_FILES := Feedback/AQFeedback.m Feedback/AQOverlay.m Core/AQCalibration.c \
+    $(AQ_SHARED) $(AQ_DISPLAY)
 AquamanFeedback_CFLAGS := $(AQ_FLAGS) -fobjc-arc
-AquamanFeedback_FRAMEWORKS := UIKit Foundation CoreFoundation CoreMotion QuartzCore
+AquamanFeedback_FRAMEWORKS := UIKit Foundation CoreFoundation CoreMotion CoreGraphics QuartzCore
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 

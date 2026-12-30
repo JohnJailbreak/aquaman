@@ -2,9 +2,9 @@
 
 #import <Foundation/Foundation.h>
 #include "AQCalibration.h"
+#include "AQNames.h"
 #include <notify.h>
 
-#define AQ_DOMAIN "com.johnjailbreak.aquaman"
 #define AQ_CHANGED AQ_DOMAIN ".settings-changed"
 #define AQ_STATUS AQ_DOMAIN ".status-changed"
 #define AQ_RECORD AQ_DOMAIN ".record"

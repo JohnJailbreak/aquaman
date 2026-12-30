@@ -303,8 +303,9 @@ static NSString *suggestions(AQSettings *next, unsigned *changed) {
     [rows addObject:group(@"Tuning",nil)];
     [rows addObject:[PSSpecifier preferenceSpecifierNamed:@"Touch thresholds" target:self set:NULL get:NULL
         detail:AQThresholdsController.class cell:PSLinkCell edit:Nil]];
-    [rows addObject:group(@"Diagnostics",@"Open " AQ_LOG_PATH " in Filza. Logging is capped at 512 KiB. Contact summaries omit raw coordinates.")];
+    [rows addObject:group(@"Diagnostics",@"Open " AQ_LOG_PATH " in Filza. Logging is capped at 512 KiB. Contact summaries omit raw coordinates.\n\nIn Shower Mode, green means accepted and red means rejected. The overlay pauses during calibration. Turn it off before entering sensitive information.")];
     [rows addObject:[self row:item(@"debug") settings:cfg]];
+    [rows addObject:[self row:item(@"overlay") settings:cfg]];
     [rows addObject:[self button:@"Startup check" action:@selector(check)]];
     [rows addObject:[self button:@"Copy calibration and settings" action:@selector(copyResults)]];
     _specifiers = rows;

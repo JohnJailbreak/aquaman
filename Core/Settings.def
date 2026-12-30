@@ -4,6 +4,7 @@ AQ_SETTING(single, Toggle, "Shower Mode", "Single finger", 1, 0, 1, "Select one 
 AQ_SETTING(shortcut, Choice, "Shower Mode", "Volume shortcut", 1, 0, 2, "0 disables the shortcut, 1 is Up then Down, 2 is Down then Up.")
 AQ_SETTING(shortcutMs, Number, "Shower Mode", "Shortcut window (ms)", 1000, 150, 4000, "Maximum time between the two volume presses.")
 AQ_SETTING(debug, Toggle, "Diagnostics", "Contact logging", 0, 0, 1, "Log one summary per contact in Shower Mode and calibration. No raw coordinates.")
+AQ_SETTING(overlay, Toggle, "Diagnostics", "Live contact overlay", 0, 0, 1, "In Shower Mode show accepted contacts in green and rejected contacts in red. Independent of logging.")
 AQ_SETTING(holdMs, Number, "Timing", "Hold before admission (ms)", 80, 10, 500, "Wait this long for finger evidence. Shorter taps are judged on lift.")
 AQ_SETTING(tapMs, Number, "Timing", "Shortest tap (ms)", 28, 5, 300, "Any shorter pulse is a blink. Must be no longer than the hold.")
 AQ_SETTING(blinkMs, Number, "Timing", "Blink memory (ms)", 180, 0, 2000, "Remember short pulses and repeated taps near one spot. Zero disables blink memory.")
