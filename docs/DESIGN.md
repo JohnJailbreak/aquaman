@@ -1,6 +1,6 @@
 # Aquaman design
 
-This is the implementation plan, recorded before the first source file. The first target is an iPhone 13 (iPhone14,5) on iOS 17.0, build 21A329. The tweak runs in an existing jailbreak. It changes no firmware, driver, entitlement or sandbox policy.
+The [original plan](https://github.com/JohnJailbreak/aquaman/blob/cb626e6b963e148b1ecc51aa1581a227e0c82b2b/docs/DESIGN.md) predates the first source file. This revision includes the verified implementation and inspection results. The first target is an iPhone 13 (iPhone14,5) on iOS 17.0, build 21A329. The tweak runs in an existing jailbreak. It changes no firmware, driver, entitlement or sandbox policy.
 
 ## One decision before routing
 
@@ -20,6 +20,33 @@ For 16, 17, 18 and 26 the direct processor is in `/usr/libexec/backboardd`. On 2
 
 The evidence covers the listed builds. Point releases in those OS families are a compatibility assumption subject to a version allowlist, runtime method checks and a HID round-trip check. Future families and unrecognized revisions must fail open. There is no claim of testing a jailbreak on all these systems. Independent runtime headers for comparison are available for [16](https://github.com/qingralf/iOS16-Runtime-Headers/blob/419e481cabff3393288aaa436f2d98e27bc2ed57/PrivateFrameworks/BackBoardHIDEventFoundation.framework/BKHIDSystem.h), [17.0.3](https://github.com/MTACS/iOS-17-Runtime-Headers/blob/d1d960dfaa4107765dd7fcf891e4967c0930d5fd/PrivateFrameworks/BackBoardHIDEventFoundation.framework/BKHIDSystem.h), [18](https://github.com/qingralf/iOS18-Runtime-Headers/blob/cfdd406d3a0bbac8473571dda5482e155b1cc402/PrivateFrameworks/BackBoardHIDEventFoundation.framework/BKHIDSystem.h) and [26](https://github.com/qingralf/iOS26-Runtime-Headers/blob/cbf1d4c4122f3c6807eba36693581882640e5c6c/PrivateFrameworks/BackBoardHIDEventFoundation.framework/BKHIDSystem.h).
 
+### Runtime gate and measured encodings
+
+The [inspection inventory](HOOKS.csv) covers direct-touch methods in 114 restore builds. In 75 of them I also extracted the upstream framework and checked its return sequence. These include every allowed major/minor pair. Empty framework columns mean only the direct processor was checked for that build. Each row names the sample device. Addresses and UUIDs are for offline review and never linked into the tweak.
+
+| OS family | Allowed minor versions | Direct processor samples | Upstream framework samples |
+|---|---|---:|---:|
+| 16 | 0–7 | 33 | 8 |
+| 17 | 0–7 | 22 | 8 |
+| 18 | 0–7 | 33 | 33 |
+| 26 | 0–6 | 17 | 17 |
+| 27 | 0–3 | 9 | 9 |
+
+`AQVersionSupported` assumes compatibility for patch revisions inside these ranges. A new minor or family requires fresh evidence. The version test and runtime checks must both pass. The following 21A329 entries were matched by the class dump's implementation addresses to the type fields in the Mach-O Objective-C method lists. The two different opaque-structure spellings really are present. [AQTargets.def](../Runtime/AQTargets.def) drives both preflight and the offline audit.
+
+| Class and instance selector | 21A329 encoding | Purpose |
+|---|---|---|
+| `BKHIDSystem processEvent:sender:dispatcher:` | `q40@0:8N^^{__IOHIDEvent}16@24@32` | Only hook. Inout event reference and signed 64-bit result |
+| `BKHIDPrimaryEventProcessor processEvent:sender:dispatcher:` | `q40@0:8N^^{__IOHIDEvent}16@24@32` | Verify downstream chain |
+| `BKHIDDirectTouchEventProcessor processEvent:sender:dispatcher:` | `q40@0:8N^^{__IOHIDEvent}16@24@32` | Verify direct screen processing |
+| `BKHIDDirectTouchEventProcessor _handleDirectTouchEvent:service:` | `v32@0:8^{__IOHIDEvent=}16@24` | Verify direct handler. Single event pointer |
+| `BKHIDSystem _asyncScheduleWithHIDEventQuue:` | `v24@0:8@?16` | Schedule on the HID execution path. The spelling matches the dump |
+| `BKIOHIDService isBuiltIn` | `B16@0:8` | Ignore external hardware |
+| `BKIOHIDService primaryUsagePage`, `primaryUsage` | `I16@0:8` | Require a touchscreen or digitizer usage |
+| `BKIOHIDService senderID` | `Q16@0:8` | Preserve the source identity when a report omits it |
+
+The runtime resolves 16 IOKit entry points and exercises two private test fingers, their attributes, sender ID, timestamp and removal. No test hand is submitted. After Logos initialization, the hook must have changed the implementation returned by the runtime. A failed check leaves the original call path in use. A counter increments only for a recognized, valid screen collection. The Settings pane requests a fresh snapshot via Darwin notification. A rising count demonstrates traffic through the hook, independent of a successful signature check.
+
 ### Reproduce the inspection
 
 Obtain the Apple restore URL for a build, for example from [the 21A329 metadata](https://api.ipsw.me/v4/ipsw/iPhone14,5/21A329). Use an empty working directory for each build. The two extraction commands read the Apple distribution directly. Some versions require several GB of temporary storage.
@@ -27,17 +54,20 @@ Obtain the Apple restore URL for a build, for example from [the 21A329 metadata]
 ```sh
 ipsw extract --remote --ranged --files --pattern '^/usr/libexec/backboardd$' --output . "$URL"
 ipsw dyld extract "$URL" BackBoardHIDEventFoundation --arch arm64e --objc --output .
-ipsw class-dump -V --re --class '^(BKHIDSystem|BKHIDPrimaryEventProcessor|BKIOHIDService)$' BackBoardHIDEventFoundation
-ipsw class-dump -V --re --class '^(BKHIDDirectTouchEventProcessor|BKButtonHIDEventProcessor)$' ./*/usr/libexec/backboardd
+cp ./*/usr/libexec/backboardd ./backboardd
+ipsw --no-color class-dump -V --re --class '^(BKHIDSystem|BKHIDPrimaryEventProcessor|BKIOHIDService)$' BackBoardHIDEventFoundation > classes.h
+ipsw --no-color class-dump -V --re --class '^(BKHIDDirectTouchEventProcessor|BKButtonHIDEventProcessor)$' backboardd > daemon.h
 ipsw macho info -l BackBoardHIDEventFoundation
 llvm-objdump -d --mattr=+v8.3a BackBoardHIDEventFoundation
 ```
 
-For 27 also extract and class-dump `BackBoardHIDTouchEventProcessor`. Inspect the callback, sender lookup, processor call and return, then verify ABI and behavior on device before extending the allowlist. No firmware images, dumps or Apple executables belong in this repository.
+For 27 also extract `BackBoardHIDTouchEventProcessor` and class-dump `BKHIDDirectTouchEventProcessor` to `touch.h`. Select the actual cache architecture for the device, including `arm64` on A11 or `arm64e_x1` on the sampled iPhone19,4. Keep each directory named for the build. From the source root, run `python3 tools/verify_hooks.py /path/to/21A329` with ipsw on PATH. It checks each signature by implementation address and disassembles the upstream method at that build's address to verify the call and return value. The first six inventory columns come from this command. A directory with only the daemon and its dump gives a direct-processor check on pre-27 builds. Verify behavior on device before treating a build as field-tested. No firmware images, dumps or Apple executables belong in this repository.
 
 ### HID contract
 
 Use the last public typed definitions from Apple's [IOHIDFamily-1892.40.8, IOHIDEventTypes.h](https://github.com/apple-oss-distributions/IOHIDFamily/blob/1ca71a23b43de09cb3968515586840eacf817445/IOHIDFamily/IOHIDEventTypes.h). It includes [IOHIDEventFieldDefs.h](https://github.com/apple-oss-distributions/IOHIDFamily/blob/1ca71a23b43de09cb3968515586840eacf817445/IOHIDFamily/IOHIDEventFieldDefs.h) for field IDs. Event type, transducer type, orientation, phase and change masks come from the first file. Field base is type shifted left 16. LP64 IOHIDFloat is double. [IOHIDUsageTables.h](https://github.com/apple-oss-distributions/IOHIDFamily/blob/1ca71a23b43de09cb3968515586840eacf817445/IOHIDFamily/IOHIDUsageTables.h) supplies page and volume usages. [HIDEvent.m](https://github.com/apple-oss-distributions/IOHIDFamily/blob/777ccd9698845aadf711e32d843c8c9b777431d9/HID/HIDEvent.m) shows Apple's C accessors including the options argument to append and remove. Resolve the C functions dynamically and exercise a private test collection before hooking. Never dispatch the self-test.
+
+The LP64 constructor declarations are also checked against [WebKit's IOKit SPI declarations](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/PAL/pal/spi/ios/IOKitSPIIOS.h). This matters for the trailing `boolean_t` parameters. `tools/verify_hid.py` pins each header by revision and SHA-256, regenerates the selected field IDs, event bits, phases and volume usages in memory and rejects differences in CI.
 
 ## Contact lifecycle
 
@@ -52,6 +82,14 @@ The portable engine owns bounded slots keyed by digitizer path index. Preserve b
 * Use fixed-size storage and a reserve of prebuilt, single-use IOHID collections for extra transitions. Replenish off the input path. Do not recycle an object already handed downstream. Ordinary reports need no new event objects. No disk I/O, formatting, allocation or routine logging in the HID callback. Rate-limit diagnostics for failure cases.
 
 A malformed input must pass through unchanged. If the corrupt report provides no trustworthy identity or termination, perfect reconstruction is impossible. Fail open, report the problem and recover at a stream boundary. The integrity invariant applies to well-formed input and all transitions generated by Aquaman. No tweak can guarantee that an upstream driver supplies an end or that a private API never changes.
+
+### Delivery and the event reserve
+
+The engine emits at most **three whole hands** in a fixed order. An old identity can require cancellation, an accepted group needs a begin, and the visible group can need current motion or lift. A physical report supplies the current hand in place, so at most two synthetic frames are needed there. A timer can need all three. `AQExtras` and the delivery array share a compile-time limit. A second bounds check guards the actual write. The saved original implementation, host, sender and dispatcher are retained for delivery outside the state lock. Times increase strictly across deferred frames, with a gap up to 8 ms when space permits. A release with no valid position reuses the last coordinates and path identity.
+
+The reserve has 24 one-finger shells, 12 two-finger shells and five of every size from 3 through 12. Each shell is a hand with all child objects already attached. A serial producer fills empty slots and publishes them with release ordering. The sole consumer runs under the input lock and takes ownership atomically. It releases the local hand after downstream delivery. A different object fills the slot. No downstream object is reused.
+
+Before admitting a new group, budget two hands at the new size for begin and catch-up, one at the size of any preceding cancellation, and one spare at **every** size from 1 through the new size. A cancellation can spend a smaller shell before a larger group starts. Counting that extra use prevents the last spare disappearing if the group shrinks. If capacity is short, suppress the new candidates through lift, preserve existing gestures and report the shortage once. This is independent of the spray scoring rule. Tests exercise every combination of sizes, simultaneous expiration and admission on a timer, and 256 full spray bursts during a swipe with no refills.
 
 ## Classification and units
 
@@ -68,8 +106,12 @@ Timing is monotonic in milliseconds. Measure motion in normalized screen coordin
 
 PreferenceLoader hosts the controls. Store durable settings in a mobile preference domain and reload with Darwin notifications. The volume sequence listens for non-repeated down edges, defaults to up then down within one second, and passes both keys to stock. SpringBoard supplies feedback and gravity. It never classifies or intercepts application touches. Notifications are wakeups. Re-read durable state, clamp values and bound recording requests so replay cannot leave touch locked.
 
-Record water and wet finger in separate, automatically expiring 15-second windows, even with Shower Mode disabled. Capture summary features, including contacts still down at timeout. Store the two distributions independently, display sample counts and suggested cutoffs, and require Apply before changing preferences. Leave unmeasurable settings alone. A volume shortcut provides an early escape. Treat a missing daemon acknowledgement as a failure, not a completed capture.
+Water and wet-finger recordings have separate, automatically expiring 15-second windows, even with Shower Mode disabled. A request carries a fresh UUID and timestamp. The daemon acknowledges the UUID and independently arms a timer off the logging queue. A frame can also end an expired recording. The configured shortcut stops capture and disables Shower Mode. An unacknowledged request is reported to the user.
 
-Log the OS, target checks and hook outcome at startup. Debug mode adds a single bounded summary per completed contact, including rule flags and verdict. Keep location comparisons in memory. Exclude raw screen coordinates, key content and app names from persistent diagnostics. Bound storage and surface file or communication failures. No telemetry leaves the phone.
+Contact summaries include paths still down at timeout. For each label, up to 512 contacts contribute fifth percentile, median and 95th percentile measurements. Suggestions leave a margin around wet-finger measurements and can use gaps between the two profiles. Without reliable measurements, retain the current values. One-sided suggestions are provisional. The pane displays the proposed changes and requires Apply before changing thresholds.
+
+The preference domain is `com.johnjailbreak.aquaman`. Its `.runtime` domain carries readiness, the active mode, the screen counter, faults and calibration acknowledgement. The `.request` and `.calibration` domains hold recording requests and summary profiles. Fresh pings distinguish a live daemon from a saved response. A thrown filter exception switches to bypass and clears the live ready flag.
+
+Log the OS, targets and hook outcome at startup. Debug mode adds a bounded summary per completed contact. A 1,024-slot worker queue reserves space for control transitions. Faults are rate-limited by kind. The writer appends to `/var/mobile/Library/Logs/Aquaman.log` with a 512 KiB cap and truncates before an overflowing write. If a direct write fails, a rolling window of 32 sequence-numbered lines in `.relay` wakes SpringBoard. Its writer uses a persisted high-water mark in `.writer` to avoid duplicates. The relay is best effort under overload. Raw positions, key contents and app names stay out of the persistent data. No telemetry leaves the phone.
 
 Host tests must replay valid and malformed streams, mixed contacts, timeouts, settings changes, quick taps, edge motion, water classes and calibration. Check package layout, control metadata, architectures and signing for both schemes. Physical classification, timing, gesture arbitration, sandbox access and injection on Dopamine need an iPhone test with a recovery path. The optional Control Center and visual diagnostics are a separate, later stage after the core build is green.

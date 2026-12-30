@@ -1,0 +1,63 @@
+# Working on Aquaman
+
+## Status and priorities
+
+The first hardware target is iPhone 13 (iPhone14,5), iOS 17.0 build 21A329, Dopamine 3, rootless. The owner uses Windows and installs Deb files with Sileo or Filza. Keep the macOS workflow as the release build. The current package version lives in `control`.
+
+The 0.1.0 source contains the system filter, controls, diagnostics, calibration, reserve protection and two package schemes. The baseline [macOS build](https://github.com/JohnJailbreak/aquaman/actions/runs/52637381765) passed. Use the current commit’s run for release decisions. Host replay and static ABI evidence are available. No on-phone result has been supplied. Never describe water accuracy, crash freedom, gesture interception, haptics, sandbox access or Dopamine injection as device-verified without a report.
+
+Before changing the defaults, obtain a startup check with a rising screen-report count, both labeled profiles and short contact logs with the intended actions marked. Open questions include the built-in sender usage and normalized coordinates on the target, HID radii at lift, which quality fields are populated, timer delivery through the saved dispatcher, gravity updates and access to mobile preference domains. Review false accepts at all screen edges and false rejects during short typing taps first.
+
+## Local checks
+
+Run commands at the repository root. The portable suite needs Bash, a C11 compiler with AddressSanitizer and UndefinedBehaviorSanitizer, and Python 3.9 or later. No SDK is needed for the replay suite.
+
+```sh
+python3 tools/verify_hid.py
+python3 tools/settings_docs.py
+tools/test.sh
+git diff --check
+```
+
+For offline HID field verification use `python3 tools/verify_hid.py --source /path/to/IOHIDFamily` with the pinned Apple headers. Only use `--write` to regenerate the field table after reviewing the sources and digests. Use `python3 tools/settings_docs.py --write` after editing settings. The optional firmware audit is documented in [DESIGN.md](docs/DESIGN.md). It uses local extracted images and class dumps. Do not commit firmware, Apple binaries or dumps.
+
+## Theos packages
+
+Use a recursive Theos checkout, the iPhoneOS 16.5 SDK, ldid, and a compiler supporting the current arm64e ABI. The pinned sources and checksums are in `tools/bootstrap-ci.sh`. Set `THEOS` to the checkout. On macOS use the selected Xcode toolchain. On Linux older compilers can emit an incompatible arm64e slice even if the link succeeds. Keep the binary check enabled.
+
+```sh
+umask 022
+make clean THEOS_PACKAGE_SCHEME=rootless
+make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+python3 tools/check_deb.py rootless packages/*_iphoneos-arm64.deb
+make clean THEOS_PACKAGE_SCHEME=
+make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=
+python3 tools/check_deb.py rootful packages/*_iphoneos-arm.deb
+```
+
+Rootless is the default. An explicitly empty scheme selects rootful. If older versions also exist, pass the exact current filenames to the checker. Both packages must contain arm64 and modern arm64e slices, target iOS 16.0, have valid signing data, correct Substrate paths, root/wheel ownership and exactly the declared dependencies. The package step normalizes numeric ownership using `tools/normalize_owner.py`.
+
+## CI and releases
+
+The workflow runs on pushes, pull requests and manual dispatch. Check every pushed revision and wait for each run. The macOS queue can take longer than the compile. Runners install pinned inputs into their temporary directory, run the portable checks, build and inspect both schemes and upload separate artifacts.
+
+```sh
+gh run list --commit "$(git rev-parse HEAD)"
+gh run watch RUN_ID --exit-status
+gh run view RUN_ID --log-failed
+gh run download RUN_ID --dir build/artifacts
+```
+
+Correct failures in source and rerun. When a release is authorized, match the tag to the Debian version, wait for a green branch run, then push the version tag on that verified commit. The release job requires both Debs and SHA256SUMS. Verify the tag run, download the release into a fresh directory, verify the digest list and re-run both package checks. Never move a published tag or commit build products. Keep workflow actions pinned by commit and the SDK and signing tool pinned by digest.
+
+## File map and invariants
+
+- `Aquaman.x` contains the single Logos hook. `Runtime/AQTargets.def` lists the measured method encodings. `Runtime/AQRuntime.m` handles preflight, command scheduling, the saved original implementation, volume keys and dispatch. No per-app UIKit hooks. No kernel or controller changes.
+- `HID/AQFields.h` is generated from Apple sources. `HID/AQHID.c` decodes, validates and rewrites hand collections. `Runtime/AQIO.m` resolves IOKit, checks a private test hand and replenishes single-use event shells off the input path. Never infer constants from examples or hook a guessed selector.
+- `Core/AQEngine.c` owns the contact lifecycle. Every delivered contact must have exactly one begin followed by one end or cancellation. Maintain index and identity. A withheld quick tap needs a begin before its end. Do not leak hidden child masks to the parent. Cancel visible paths before swallowing for calibration. Test expiry, index reuse, mixed frames, mode changes and reserve exhaustion.
+- `Core/AQClassifier.c` measures finger and water evidence. `Core/Settings.def` is the sole definition of preference keys, defaults, ranges and labels. `Core/AQSettings.c` validates combinations, the OS gate and volume sequences. `Core/AQCalibration.c` reduces labeled summaries to percentiles and candidate thresholds.
+- Keep the event callback bounded. No allocations, formatting, direct logging, disk access or synchronous communication with another process per event. Debug summaries go through the bounded worker queue in `Runtime/AQDiagnostics.m`. Never persist raw positions or key contents. Keep startup and fault logs concise.
+- Unknown OS revisions, missing classes, ABI changes and malformed input fail open. Off mode must preserve original events, arguments and return values. Absorb physical remnants of already withheld paths through lift. Build all synthetic transitions before editing native input. Leave cancellation capacity at every possible remaining hand size.
+- `Shared/AQStore.m` owns validated preferences, status, profiles, log writing and Darwin notification names from its header. `Preferences/AQControllers.m` drives the PreferenceLoader pane. `Feedback/AQFeedback.m` runs in SpringBoard for banners, haptics, orientation and log relay. Keep presentation outside the daemon.
+- `Tests/` exercises portable C logic with deterministic replays, randomized stream accounting, fake HID collections, calibration bounds and supply starvation. Add a failing replay before fixing a lifecycle or scoring regression.
+- `README.md` is the device guide. `docs/DESIGN.md` records the architecture and limitations. `docs/HOOKS.csv` contains inspection evidence only. Keep these in sync with behavior.
