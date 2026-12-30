@@ -49,6 +49,17 @@ AQSettings AQReadSettings(void) {
     return AQValid(&s) ? s : AQDefaults();
 }
 
+static BOOL saveChanges(NSDictionary *values) {
+    if (!AQWrite(AQPreferencesDomain, values)) return NO;
+    notify_post(AQ_CHANGED);
+    return YES;
+}
+
+// Remote controls must not overwrite a simultaneous edit to another setting.
+BOOL AQSaveMode(BOOL enabled) {
+    return saveChanges(@{@"enabled": @(enabled)});
+}
+
 BOOL AQSaveSettings(AQSettings settings) {
     if (!AQValid(&settings)) return NO;
     NSMutableDictionary *values = [NSMutableDictionary dictionaryWithCapacity:AQSettingsCount];
@@ -56,9 +67,7 @@ BOOL AQSaveSettings(AQSettings settings) {
         const AQSetting *d = &AQSettingsTable[i];
         values[@(d->key)] = @(AQGet(&settings,d));
     }
-    if (!AQWrite(AQPreferencesDomain, values)) return NO;
-    notify_post(AQ_CHANGED);
-    return YES;
+    return saveChanges(values);
 }
 
 NSString *AQStartRequest(AQLabel label) {

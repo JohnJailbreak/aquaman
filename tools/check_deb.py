@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check both Debian metadata and the binaries an iPhone will actually load."""
 import argparse
+import hashlib
 import io
 import plistlib
 import struct
@@ -50,6 +51,31 @@ def payload(members, kind):
         return result
 
 
+def verify_code_pages(binary, offset, size):
+    """Check the primary ldid CodeDirectory against the packaged executable."""
+    signature = binary[offset:offset+size]
+    magic, length, count = struct.unpack_from('>III', signature)
+    check(magic == 0xfade0cc0 and length <= size and 12+8*count <= length, 'invalid signature')
+    for i in range(count):
+        kind, start = struct.unpack_from('>II', signature, 12+8*i)
+        if kind != 0:
+            continue
+        directory = signature[start:length]
+        magic, n, _, _, table, _, _, slots, limit, width, algorithm, _, power = struct.unpack_from(
+            '>9I4B', directory)
+        check(magic == 0xfade0c02 and n <= len(directory) and width == 32 and algorithm == 2,
+              'expected a SHA-256 code directory')
+        check(limit == offset and slots and table+slots*width <= n and power < 20, 'invalid code slots')
+        page = 1 << power
+        check((limit + page - 1) // page == slots, 'missing signed code page')
+        for index in range(slots):
+            digest = hashlib.sha256(binary[index*page:min((index+1)*page,limit)]).digest()
+            pos = table + index*width
+            check(digest == directory[pos:pos+width], f'signed page {index} does not match')
+        return
+    raise ValueError('missing code directory')
+
+
 def macho(file, data, rootless):
     magic, count = struct.unpack_from('>II', data)
     check(magic == 0xcafebabe and count == 2, f'{file}: expected a binary with two slices')
@@ -70,8 +96,9 @@ def macho(file, data, rootless):
             check(n >= 8 and pos+n <= 32+length, 'invalid Mach-O load command')
             if cmd == 0x1d:  # LC_CODE_SIGNATURE
                 sig, siglen = struct.unpack_from('<II', binary, pos+8)
-                signed = (siglen > 16 and sig+siglen <= len(binary) and
-                          struct.unpack_from('>I',binary,sig)[0] == 0xfade0cc0)
+                check(siglen > 16 and sig+siglen <= len(binary), 'invalid signature bounds')
+                verify_code_pages(binary, sig, siglen)
+                signed = True
             if cmd == 0x32:  # LC_BUILD_VERSION
                 platform, minimum = struct.unpack_from('<II', binary, pos+8)
                 ios16 = platform == 2 and minimum == 0x100000
@@ -83,6 +110,15 @@ def macho(file, data, rootless):
                 (paths if cmd == 0x8000001c else libs).append(string)
             pos += n
         check(pos == 32 + length and signed and ios16, f'{file}: signature or iOS deployment target invalid')
+        check(not any('ccsupport' in lib.lower() for lib in libs), 'CCSupport must remain optional')
+        cc = any('/ControlCenterUIKit.framework/' in lib for lib in libs)
+        check(cc == (file == 'AquamanModule'), f'{file}: unexpected ControlCenterUIKit linkage')
+        if file == 'AquamanModule':
+            # Theos bundle.mk builds the executable as a dylib with this install name.
+            path = (b'/var/jb' if rootless else b'') + b'/Library/ControlCenter/Bundles/AquamanModule.bundle/'
+            check(kind == 6 and path+b'AquamanModule\0' in binary and
+                  b'AQShowerModule' in binary and b'CCUIToggleModule' in binary and
+                  b'CCSModuleProviderManager' in binary, 'invalid optional toggle module')
         if file == 'Aquaman.dylib':
             required = ('@rpath/' if rootless else '/Library/Frameworks/') + 'CydiaSubstrate.framework/CydiaSubstrate'
             check(required in libs, f'wrong Substrate linkage {libs}')
@@ -111,14 +147,36 @@ def verify(path, scheme):
     def plist(name):
         return plistlib.loads(files[prefix+name][1])
     dynamic = 'MobileSubstrate/DynamicLibraries/'
+    check({f for f in files if f.startswith(prefix+dynamic)} ==
+          {prefix+dynamic+name+ext for name in ('Aquaman','AquamanFeedback') for ext in ('.dylib','.plist')},
+          'unexpected injection library')
     for tweak, executable in (('Aquaman','backboardd'), ('AquamanFeedback','SpringBoard')):
         check(plist(dynamic+tweak+'.plist') == {'Filter':{'Executables':[executable]}}, 'injection scope changed')
     prefs = 'PreferenceBundles/AquamanPrefs.bundle/'
     info = plist(prefs+'Info.plist')
+    check(info['CFBundleShortVersionString'] == meta['Version'], 'preference version mismatch')
     entry = plist('PreferenceLoader/Preferences/Aquaman.plist')['entry']
     check(entry['bundle'] == info['CFBundleExecutable'] == 'AquamanPrefs', 'preference bundle mismatch')
     check(entry['detail'] == info['NSPrincipalClass'] == 'AQRootListController', 'preference controller mismatch')
-    for name in (dynamic+'Aquaman.dylib', dynamic+'AquamanFeedback.dylib', prefs+'AquamanPrefs'):
+    binaries = [dynamic+'Aquaman.dylib', dynamic+'AquamanFeedback.dylib', prefs+'AquamanPrefs']
+    if meta['Version'] != '0.1.0':
+        module = 'ControlCenter/Bundles/AquamanModule.bundle/'
+        cc = plist(module+'Info.plist')
+        check(cc['CFBundleExecutable'] == 'AquamanModule' and cc['NSPrincipalClass'] == 'AQShowerModule'
+              and cc['CFBundleIdentifier'] == 'com.johnjailbreak.aquaman.module'
+              and cc['CFBundleShortVersionString'] == meta['Version']
+              and cc['CFBundleDisplayName'] == 'Shower Mode' and cc['MinimumOSVersion'] == '16.0',
+              'Control Center module metadata mismatch')
+        check(cc['CCSModuleSize'] == {k: {'Width':1,'Height':1} for k in ('Portrait','Landscape')},
+              'Control Center module size mismatch')
+        for suffix, width in [('',29), ('@2x',58), ('@3x',87)]:
+            png = files[prefix+module+'SettingsIcon'+suffix+'.png'][1]
+            check(png.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack_from('>II',png,16) == (width,width),
+                  f'invalid Settings icon {suffix}')
+        binaries.append(module+'AquamanModule')
+    check({f for f,(mode,_) in files.items() if mode & 0o111} == {prefix+b for b in binaries},
+          'unexpected executable payload')
+    for name in binaries:
         mode, data = files[prefix+name]
         check(mode & 0o111 == 0o111, f'{name}: executable bit missing')
         macho(name.split('/')[-1], data, rootless)

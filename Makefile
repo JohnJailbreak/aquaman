@@ -20,13 +20,21 @@ AquamanFeedback_FRAMEWORKS := UIKit Foundation CoreFoundation CoreMotion QuartzC
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-BUNDLE_NAME := AquamanPrefs
+BUNDLE_NAME := AquamanPrefs AquamanModule
 AquamanPrefs_FILES := Preferences/AQControllers.m Core/AQCalibration.c $(AQ_SHARED)
 AquamanPrefs_INSTALL_PATH := /Library/PreferenceBundles
 AquamanPrefs_RESOURCE_DIRS := Preferences/Resources
 AquamanPrefs_CFLAGS := $(AQ_FLAGS) -fobjc-arc
 AquamanPrefs_FRAMEWORKS := UIKit Foundation CoreFoundation
 AquamanPrefs_PRIVATE_FRAMEWORKS := Preferences
+
+# CCSupport discovers bundles here. Neither injected library loads this bundle.
+AquamanModule_FILES := ControlCenter/AQShowerModule.m Core/AQCalibration.c $(AQ_SHARED)
+AquamanModule_INSTALL_PATH := /Library/ControlCenter/Bundles
+AquamanModule_RESOURCE_DIRS := ControlCenter/Resources
+AquamanModule_CFLAGS := $(AQ_FLAGS) -fobjc-arc
+AquamanModule_FRAMEWORKS := UIKit Foundation CoreFoundation
+AquamanModule_PRIVATE_FRAMEWORKS := ControlCenterUIKit
 
 include $(THEOS_MAKE_PATH)/bundle.mk
 

@@ -244,7 +244,7 @@ static void shortcut(void) {
     } else {
         cfg.enabled = cfg.enabled == 0;
     }
-    if (!AQSaveSettings(cfg)) {
+    if (!AQSaveMode(cfg.enabled != 0)) {
         AQReportFault(AQSettingsError);
         // Even if preferences are read-only the shortcut must be able to get out.
         onHID(^{ control(Apply, cfg, AQNormal, nil); });

@@ -24,6 +24,7 @@ NSDictionary *AQRead(NSString *domain);
 BOOL AQWrite(NSString *domain, NSDictionary *changes);
 AQSettings AQReadSettings(void);
 BOOL AQSaveSettings(AQSettings settings);
+BOOL AQSaveMode(BOOL enabled);
 NSString *AQStartRequest(AQLabel label);
 NSDictionary *AQEncodeProfile(AQProfile profile);
 AQProfile AQDecodeProfile(NSDictionary *profile, AQLabel label);
